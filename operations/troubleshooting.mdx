@@ -1,0 +1,974 @@
+---
+title: Troubleshooting Guide
+description: Diagnose and resolve common issues with your Headscale deployment
+icon: wrench
+---
+
+## Overview
+
+This guide helps you diagnose and fix common issues with your Headscale deployment. Use the quick diagnostics section first, then refer to specific problem categories.
+
+## Quick Diagnostics
+
+Run these commands to quickly assess system health:
+
+```bash
+# Check service status
+docker compose ps
+
+# Test health endpoint
+curl http://localhost:8000/health
+
+# View recent logs
+docker compose logs --tail 50 headscale
+
+# Check database connectivity
+docker exec headscale-db pg_isready -U headscale
+
+# Verify nodes
+docker exec headscale headscale nodes list
+```
+
+<CodeGroup>
+
+```json Healthy
+{
+  "status": "pass"
+}
+```
+
+```bash All Services Running
+NAME            STATUS         PORTS
+headscale       Up 10 hours    127.0.0.1:9090->9090/tcp
+headscale-db    Up 10 hours    5432/tcp
+nginx           Up 10 hours    0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp
+headplane       Up 10 hours    0.0.0.0:3001->3000/tcp
+```
+
+</CodeGroup>
+
+## Service Issues
+
+### Headscale Won't Start
+
+<AccordionGroup>
+
+<Accordion title="Database Connection Failed">
+**Symptoms:**
+```
+ERROR failed to connect to database
+ERROR dial tcp 172.19.0.2:5432: connection refused
+```
+
+**Diagnosis:**
+```bash
+# Check PostgreSQL status
+docker compose ps postgres
+
+# Check database logs
+docker compose logs postgres
+
+# Test connection
+docker exec headscale-db pg_isready -U headscale
+```
+
+**Solutions:**
+
+1. Verify credentials match:
+```bash
+# Check .env
+grep POSTGRES_PASSWORD .env
+
+# Check config.yaml
+grep "pass:" config/config.yaml
+```
+
+2. Restart database:
+```bash
+docker compose restart postgres
+# Wait for health check
+sleep 10
+docker compose restart headscale
+```
+
+3. Check database initialization:
+```bash
+# View PostgreSQL logs during startup
+docker compose logs postgres | grep "database system is ready"
+```
+</Accordion>
+
+<Accordion title="Port Already in Use">
+**Symptoms:**
+```
+Error starting userland proxy: listen tcp 0.0.0.0:80: bind: address already in use
+```
+
+**Diagnosis:**
+```bash
+# Check what's using the port
+sudo lsof -i :80
+sudo lsof -i :443
+sudo lsof -i :9090
+
+# Or with netstat
+sudo netstat -tulpn | grep :80
+```
+
+**Solutions:**
+
+1. Stop conflicting service:
+```bash
+# Apache
+sudo systemctl stop apache2
+
+# nginx (system)
+sudo systemctl stop nginx
+
+# Other Headscale instance
+docker ps -a | grep headscale
+docker compose -f /other/path/docker-compose.yml down
+```
+
+2. Change ports in docker-compose.yml:
+```yaml
+nginx:
+  ports:
+    - "8000:80"  # Use port 8000 instead
+    - "8443:443"
+```
+</Accordion>
+
+<Accordion title="Volume Mount Permissions">
+**Symptoms:**
+```
+ERROR failed to open database file: permission denied
+ERROR cannot write to /var/lib/headscale
+```
+
+**Diagnosis:**
+```bash
+# Check ownership
+ls -la data/ config/
+
+# Check container user
+docker exec headscale id
+```
+
+**Solutions:**
+```bash
+# Fix ownership
+sudo chown -R $USER:$USER data/ config/
+
+# Fix permissions
+chmod 700 data/
+chmod 600 config/config.yaml
+
+# Restart
+docker compose restart headscale
+```
+</Accordion>
+
+<Accordion title="Configuration Syntax Error">
+**Symptoms:**
+```
+ERROR failed to parse configuration
+ERROR yaml: unmarshal errors
+```
+
+**Diagnosis:**
+```bash
+# Validate YAML syntax
+python3 -c "import yaml; yaml.safe_load(open('config/config.yaml'))"
+
+# Or use yq
+yq eval config/config.yaml
+```
+
+**Solutions:**
+
+1. Check for common YAML errors:
+   - Incorrect indentation (use spaces, not tabs)
+   - Missing colons
+   - Unquoted special characters
+   - Mismatched brackets
+
+2. Compare with working example:
+```bash
+diff config/config.yaml config/config.yaml.example
+```
+
+3. Restore from backup:
+```bash
+cp config/config.yaml.bak config/config.yaml
+```
+</Accordion>
+
+</AccordionGroup>
+
+### nginx Issues
+
+<AccordionGroup>
+
+<Accordion title="502 Bad Gateway">
+**Symptoms:**
+Browser shows "502 Bad Gateway" when accessing Headscale
+
+**Diagnosis:**
+```bash
+# Check if Headscale is running
+docker compose ps headscale
+
+# Check nginx logs
+docker compose logs nginx | grep error
+
+# Test backend connectivity
+docker exec nginx wget -qO- http://headscale:8080/health
+```
+
+**Solutions:**
+
+1. Verify Headscale is healthy:
+```bash
+docker compose logs headscale | tail -20
+docker exec headscale headscale health
+```
+
+2. Check network connectivity:
+```bash
+# Verify containers are on same network
+docker network inspect headscale_headscale-network
+
+# Test DNS resolution
+docker exec nginx nslookup headscale
+```
+
+3. Restart services:
+```bash
+docker compose restart headscale nginx
+```
+</Accordion>
+
+<Accordion title="SSL Certificate Errors">
+**Symptoms:**
+```
+SSL certificate problem: unable to get local issuer certificate
+nginx: [emerg] cannot load certificate
+```
+
+**Diagnosis:**
+```bash
+# Check certificate files
+ls -la certbot/conf/live/*/
+
+# Verify certificate validity
+openssl x509 -in certbot/conf/live/yourdomain.com/fullchain.pem -noout -dates
+
+# Test SSL configuration
+docker exec nginx nginx -t
+```
+
+**Solutions:**
+
+1. Obtain certificate:
+```bash
+# Initialize Let's Encrypt
+docker compose run --rm certbot certonly \
+  --webroot \
+  --webroot-path=/var/www/certbot \
+  --email admin@example.com \
+  --agree-tos \
+  -d headscale.example.com
+```
+
+2. Fix permissions:
+```bash
+chmod 644 certbot/conf/live/*/fullchain.pem
+chmod 600 certbot/conf/live/*/privkey.pem
+```
+
+3. Use HTTP for development:
+```bash
+# Create development override
+cp docker-compose.override.example.yml docker-compose.override.yml
+docker compose up -d
+```
+</Accordion>
+
+<Accordion title="404 Not Found">
+**Symptoms:**
+All requests return 404, especially Headplane at `/admin`
+
+**Solutions:**
+
+1. Verify URL includes trailing slash:
+```
+✅ http://localhost:3001/admin/
+❌ http://localhost:3001/admin
+```
+
+2. Check nginx location blocks:
+```nginx
+# Verify proxy_pass configuration
+location /admin/ {
+    proxy_pass http://headplane:3000/admin/;
+}
+```
+
+3. Access Headplane directly:
+```
+http://localhost:3001/admin/
+```
+</Accordion>
+
+</AccordionGroup>
+
+### Headplane Issues
+
+<AccordionGroup>
+
+<Accordion title="Headplane Won't Load">
+**Symptoms:**
+Headplane shows blank page or connection error
+
+**Diagnosis:**
+```bash
+# Check container status
+docker compose ps headplane
+
+# Check logs
+docker compose logs headplane --tail 50
+
+# Test health endpoint
+curl http://localhost:3001/health
+```
+
+**Solutions:**
+
+1. Verify API key configuration:
+```bash
+# Check if API key is set
+grep api_key headplane/config.yaml
+
+# Generate new API key if needed
+docker exec headscale headscale apikeys create --expiration 999d
+
+# Update headplane/config.yaml
+nano headplane/config.yaml
+```
+
+2. Check cookie secret length:
+```yaml headplane/config.yaml
+server:
+  cookie_secret: "exactly32characterslong12345678"  # Must be exactly 32 characters
+```
+
+3. Verify Headscale connectivity:
+```bash
+# Test from Headplane container
+docker exec headplane wget -qO- http://headscale:8080/health
+```
+
+4. Restart Headplane:
+```bash
+docker compose restart headplane
+```
+</Accordion>
+
+<Accordion title="Favicon 404 Errors">
+**Symptoms:**
+Logs show repeated 404 errors for favicon.ico
+
+```
+Error: No route matches URL "/admin/favicon.ico"
+```
+
+**Solution:**
+This is cosmetic and can be safely ignored. To fix:
+
+```yaml docker-compose.yml
+headplane:
+  volumes:
+    - ./headplane:/etc/headplane
+    - ./favicon.ico:/app/public/favicon.ico:ro  # Add custom favicon
+```
+</Accordion>
+
+<Accordion title="API Authentication Failed">
+**Symptoms:**
+```
+Authentication failed: invalid API key
+Unauthorized: bearer token missing
+```
+
+**Solutions:**
+
+1. Verify API key is valid:
+```bash
+# List API keys
+docker exec headscale headscale apikeys list
+
+# Test API key
+curl -H "Authorization: Bearer YOUR_API_KEY" \
+  http://localhost:8000/api/v1/user
+```
+
+2. Regenerate and update:
+```bash
+# Generate new key
+new_key=$(docker exec headscale headscale apikeys create --expiration 999d | grep -o 'hs_[a-zA-Z0-9_-]*')
+
+# Update Headplane config
+echo "api_key: $new_key" >> headplane/config.yaml
+
+# Restart
+docker compose restart headplane
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Node Connection Issues
+
+### Nodes Won't Connect
+
+<AccordionGroup>
+
+<Accordion title="Authentication Failed">
+**Symptoms:**
+```
+Authentication failed: invalid key
+Node registration rejected
+```
+
+**Solutions:**
+
+1. Verify pre-auth key:
+```bash
+# List keys for user
+docker exec headscale headscale preauthkeys list --user myuser
+
+# Check expiration
+# Create new key if expired
+docker exec headscale headscale preauthkeys create \
+  --user myuser \
+  --reusable \
+  --expiration 24h
+```
+
+2. Verify server URL:
+```bash
+# On client
+tailscale status
+
+# Should show your server URL
+# If not, reconnect:
+tailscale up --login-server https://headscale.example.com --authkey KEY
+```
+</Accordion>
+
+<Accordion title="Cannot Reach Server">
+**Symptoms:**
+```
+failed to connect to control server
+dial tcp: lookup headscale.example.com: no such host
+```
+
+**Diagnosis:**
+```bash
+# Check DNS resolution
+nslookup headscale.example.com
+dig headscale.example.com
+
+# Test connectivity
+curl https://headscale.example.com/health
+
+# Check firewall
+sudo iptables -L -n | grep -E "80|443"
+```
+
+**Solutions:**
+
+1. Verify DNS records:
+```bash
+# Should return your server IP
+dig +short headscale.example.com
+```
+
+2. Check firewall:
+```bash
+# Allow HTTP/HTTPS
+sudo ufw allow 80/tcp
+sudo ufw allow 443/tcp
+sudo ufw status
+```
+
+3. Test from client:
+```bash
+# Should return {"status":"pass"}
+curl -k https://headscale.example.com/health
+```
+</Accordion>
+
+<Accordion title="Node Registered but Offline">
+**Symptoms:**
+Node appears in list but shows as offline
+
+```bash
+docker exec headscale headscale nodes list
+# ID | Hostname  | Status
+# 1  | laptop    | offline
+```
+
+**Solutions:**
+
+1. Check node status on client:
+```bash
+tailscale status
+tailscale netcheck
+```
+
+2. Verify routes:
+```bash
+# On server
+docker exec headscale headscale routes list
+
+# Enable if needed
+docker exec headscale headscale routes enable --route-id ID
+```
+
+3. Force reconnection on client:
+```bash
+tailscale down
+tailscale up --login-server https://headscale.example.com
+```
+</Accordion>
+
+</AccordionGroup>
+
+### Network Connectivity
+
+<AccordionGroup>
+
+<Accordion title="Nodes Can't Ping Each Other">
+**Diagnosis:**
+```bash
+# From one node, try to ping another
+ping 100.64.0.2
+
+# Check routes
+tailscale status
+
+# Check ACL policies
+cat config/policy.json
+```
+
+**Solutions:**
+
+1. Verify ACL allows traffic:
+```json config/policy.json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["*"],
+      "dst": ["*:*"]
+    }
+  ]
+}
+```
+
+2. Check firewall on nodes:
+```bash
+# Allow Tailscale interface
+sudo ufw allow in on tailscale0
+```
+
+3. Verify IP addresses:
+```bash
+# On server
+docker exec headscale headscale nodes list
+
+# On client
+ip addr show tailscale0
+```
+</Accordion>
+
+<Accordion title="MagicDNS Not Working">
+**Symptoms:**
+```bash
+ping hostname.headscale.net
+# ping: unknown host
+```
+
+**Diagnosis:**
+```bash
+# Check DNS configuration
+grep -A5 "dns:" config/config.yaml
+
+# On client
+tailscale status
+resolvectl status tailscale0  # Linux
+scutil --dns | grep tailscale  # macOS
+```
+
+**Solutions:**
+
+1. Enable MagicDNS:
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+```
+
+2. Restart Headscale:
+```bash
+docker compose restart headscale
+```
+
+3. Reconnect clients:
+```bash
+tailscale down && tailscale up --accept-dns
+```
+</Accordion>
+
+<Accordion title="DERP Relay Issues">
+**Symptoms:**
+```
+failed to connect to DERP server
+no DERP home; connections may be slow
+```
+
+**Diagnosis:**
+```bash
+# Check DERP configuration
+grep -A10 "derp:" config/config.yaml
+
+# Test from client
+tailscale netcheck
+```
+
+**Solutions:**
+
+1. Use Tailscale's DERP servers:
+```yaml config/config.yaml
+derp:
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+  auto_update_enabled: true
+  update_frequency: 24h
+```
+
+2. Enable embedded DERP:
+```yaml config/config.yaml
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: "custom"
+    stun_listen_addr: "0.0.0.0:3478"
+```
+
+3. Restart and test:
+```bash
+docker compose restart headscale
+# On client
+tailscale netcheck
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Database Issues
+
+<AccordionGroup>
+
+<Accordion title="Database Connection Pool Exhausted">
+**Symptoms:**
+```
+ERROR database connection pool exhausted
+ERROR too many clients already
+```
+
+**Solutions:**
+
+1. Increase connection pool:
+```yaml config/config.yaml
+database:
+  postgres:
+    max_open_conns: 20  # Increase from 10
+    max_idle_conns: 10
+    conn_max_idle_time_secs: 3600
+```
+
+2. Check for connection leaks:
+```bash
+# Count active connections
+docker exec headscale-db psql -U headscale -c \
+  "SELECT count(*) FROM pg_stat_activity;"
+
+# Kill idle connections
+docker exec headscale-db psql -U headscale -c \
+  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle' AND state_change < current_timestamp - INTERVAL '5 minutes';"
+```
+
+3. Restart services:
+```bash
+docker compose restart headscale postgres
+```
+</Accordion>
+
+<Accordion title="Database Corruption">
+**Symptoms:**
+```
+ERROR database disk image is malformed
+ERROR invalid page header
+```
+
+**For SQLite:**
+```bash
+# Check integrity
+docker exec headscale sqlite3 /var/lib/headscale/db.sqlite \
+  "PRAGMA integrity_check;"
+
+# Attempt repair
+docker exec headscale sqlite3 /var/lib/headscale/db.sqlite \
+  "PRAGMA integrity_check; VACUUM;"
+
+# Restore from backup if repair fails
+tar -xzf backup-YYYYMMDD.tar.gz data/db.sqlite
+```
+
+**For PostgreSQL:**
+```bash
+# Check for corruption
+docker exec headscale-db psql -U headscale -c \
+  "SELECT * FROM pg_stat_database WHERE datname = 'headscale';"
+
+# Restore from backup
+cat backup.sql | docker exec -i headscale-db psql -U headscale
+```
+</Accordion>
+
+<Accordion title="Slow Database Queries">
+**Diagnosis:**
+```bash
+# Check slow queries (PostgreSQL)
+docker exec headscale-db psql -U headscale -c \
+  "SELECT query, mean_exec_time FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;"
+
+# Check database size
+docker exec headscale-db psql -U headscale -c \
+  "SELECT pg_size_pretty(pg_database_size('headscale'));"
+```
+
+**Solutions:**
+
+1. Vacuum database:
+```bash
+docker exec headscale-db psql -U headscale -c "VACUUM ANALYZE;"
+```
+
+2. Clean up old data:
+```bash
+# Expire offline nodes
+docker exec headscale headscale nodes expire --all-offline
+
+# Remove expired pre-auth keys
+docker exec headscale headscale preauthkeys list --user myuser
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Performance Issues
+
+### High Resource Usage
+
+<AccordionGroup>
+
+<Accordion title="High CPU Usage">
+**Diagnosis:**
+```bash
+# Monitor CPU
+docker stats --no-stream
+
+# Check for runaway processes
+docker exec headscale top -bn1
+```
+
+**Solutions:**
+
+1. Check for excessive logging:
+```yaml config/config.yaml
+log:
+  level: info  # Change from debug
+```
+
+2. Reduce update frequency:
+```yaml config/config.yaml
+node_update_check_interval: 30s  # Increase from 10s
+```
+
+3. Restart service:
+```bash
+docker compose restart headscale
+```
+</Accordion>
+
+<Accordion title="High Memory Usage">
+**Diagnosis:**
+```bash
+# Check memory usage
+docker stats headscale --no-stream
+
+# Check for memory leaks
+watch -n 5 'docker stats headscale --no-stream'
+```
+
+**Solutions:**
+
+1. Set memory limits:
+```yaml docker-compose.yml
+headscale:
+  deploy:
+    resources:
+      limits:
+        memory: 512M
+```
+
+2. Reduce connection pool:
+```yaml config/config.yaml
+database:
+  postgres:
+    max_open_conns: 5
+    max_idle_conns: 2
+```
+
+3. Restart if memory leak detected:
+```bash
+docker compose restart headscale
+```
+</Accordion>
+
+<Accordion title="Disk Space Full">
+**Symptoms:**
+```
+no space left on device
+database write failed
+```
+
+**Diagnosis:**
+```bash
+# Check disk usage
+df -h
+du -sh data/ logs/ backups/
+
+# Check Docker disk usage
+docker system df -v
+```
+
+**Solutions:**
+
+1. Clean up Docker:
+```bash
+# Remove unused images
+docker image prune -a
+
+# Remove unused volumes
+docker volume prune
+
+# Full cleanup
+docker system prune -a --volumes
+```
+
+2. Clean up logs:
+```bash
+# Truncate nginx logs
+: > logs/nginx/access.log
+: > logs/nginx/error.log
+
+# Configure log rotation
+sudo nano /etc/docker/daemon.json
+```
+
+3. Clean up old backups:
+```bash
+find backups/ -name "*.sql" -mtime +7 -delete
+find backups/ -name "*.tar.gz" -mtime +7 -delete
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Debug Mode
+
+Enable detailed logging for troubleshooting:
+
+```yaml config/config.yaml
+log:
+  format: text
+  level: debug  # trace, debug, info, warn, error
+```
+
+```bash
+# Restart with debug logging
+docker compose restart headscale
+
+# Watch debug logs
+docker compose logs -f headscale
+```
+
+<Warning>
+Debug mode generates large log files. Disable after troubleshooting by changing level back to `info`.
+</Warning>
+
+## Getting Help
+
+If issues persist:
+
+1. **Collect diagnostic information:**
+```bash
+# System info
+docker compose version
+docker version
+uname -a
+
+# Service status
+docker compose ps
+docker compose logs --tail 100 > logs.txt
+
+# Configuration (redact passwords)
+cat config/config.yaml | grep -v pass > config-sanitized.yaml
+```
+
+2. **Check documentation:**
+   - [Headscale Documentation](https://headscale.net/)
+   - [Tailscale Knowledge Base](https://tailscale.com/kb/)
+
+3. **Community support:**
+   - Headscale GitHub Discussions
+   - Tailscale Community Forum
+   - Discord communities
+
+## Related Resources
+
+<CardGroup cols={2}>
+
+<Card title="Monitoring" icon="chart-line" href="/operations/monitoring">
+Set up monitoring to catch issues early
+</Card>
+
+<Card title="Security" icon="shield" href="/operations/security">
+Security best practices and hardening
+</Card>
+
+<Card title="Backup & Restore" icon="database" href="/operations/backup-restore">
+Restore from backup if needed
+</Card>
+
+<Card title="Updates" icon="arrow-up" href="/operations/updates">
+Keep services updated
+</Card>
+
+</CardGroup>

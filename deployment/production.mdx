@@ -1,0 +1,685 @@
+---
+title: Production Deployment
+description: Deploy Headscale to production with SSL/TLS and security hardening
+icon: server
+---
+
+## Overview
+
+This guide covers deploying the Headscale stack to a production server with SSL/TLS certificates, security hardening, and automated certificate renewal.
+
+<Warning>
+Production deployment requires a domain name and proper SSL/TLS certificates. Do not expose Headscale without HTTPS in production.
+</Warning>
+
+## Prerequisites
+
+### Infrastructure Requirements
+
+- **Server**: 2GB RAM minimum, 4GB recommended
+- **Storage**: 20GB minimum, 50GB recommended
+- **OS**: Ubuntu 22.04 LTS or similar Linux distribution
+- **Docker**: Version 20.10 or later
+- **Docker Compose**: Version 2.0 or later
+
+### Domain and DNS
+
+- **Domain Name**: You need a registered domain (e.g., `headscale.example.com`)
+- **DNS Configuration**: A record pointing to your server's IP address
+- **Firewall**: Ports 80 and 443 must be open
+
+<Info>
+Wait for DNS propagation before starting the SSL certificate setup. This can take 5 minutes to 24 hours depending on your DNS provider.
+</Info>
+
+## Initial Setup
+
+<Steps>
+  <Step title="Clone Repository">
+    Clone the Headscale stack to your production server:
+
+    ```bash
+    git clone <your-repo>
+    cd headscale-tailscale-docker
+    ```
+  </Step>
+
+  <Step title="Configure Environment">
+    Copy the environment template:
+
+    ```bash
+    cp .env.example .env
+    nano .env
+    ```
+
+    Configure production values:
+
+    ```bash .env
+    # Your actual domain name
+    HEADSCALE_DOMAIN=headscale.example.com
+
+    # PostgreSQL credentials
+    POSTGRES_DB=headscale
+    POSTGRES_USER=headscale
+    # Generate a strong password
+    POSTGRES_PASSWORD=<use-a-strong-random-password>
+
+    # Timezone
+    TZ=UTC
+
+    # Headplane credentials (generate after stack is running)
+    HEADPLANE_API_KEY=<generate-after-setup>
+    HEADPLANE_COOKIE_SECRET=<generate-with-openssl>
+    ```
+
+    <Warning>
+    Use strong, randomly generated passwords. Never use default passwords in production.
+    </Warning>
+
+    Generate a strong password:
+
+    ```bash
+    # Generate PostgreSQL password
+    openssl rand -base64 32
+
+    # Generate cookie secret
+    openssl rand -base64 24
+    ```
+  </Step>
+
+  <Step title="Update Headscale Configuration">
+    Edit `config/config.yaml` to match your domain:
+
+    ```yaml config/config.yaml
+    # Update server URL
+    server_url: https://headscale.example.com
+
+    # Ensure database password matches .env
+    database:
+      type: postgres
+      postgres:
+        host: postgres
+        port: 5432
+        name: headscale
+        user: headscale
+        password: <same-as-POSTGRES_PASSWORD-in-env>
+    ```
+
+    <Warning>
+    The PostgreSQL password MUST match between `.env` (POSTGRES_PASSWORD) and `config/config.yaml` (database.postgres.password).
+    </Warning>
+  </Step>
+
+  <Step title="Configure Firewall">
+    Open required ports:
+
+    ```bash
+    # Allow HTTP and HTTPS
+    sudo ufw allow 80/tcp
+    sudo ufw allow 443/tcp
+
+    # Allow SSH (if not already allowed)
+    sudo ufw allow 22/tcp
+
+    # Enable firewall
+    sudo ufw enable
+
+    # Check status
+    sudo ufw status
+    ```
+  </Step>
+
+  <Step title="Verify DNS Configuration">
+    Verify your DNS is configured correctly:
+
+    ```bash
+    # Check if DNS resolves to your server
+    nslookup headscale.example.com
+
+    # Or use dig
+    dig headscale.example.com +short
+    ```
+
+    The output should show your server's IP address.
+  </Step>
+</Steps>
+
+## SSL/TLS Certificate Setup
+
+<Info>
+The stack uses Let's Encrypt with certbot for free SSL/TLS certificates.
+</Info>
+
+### Option 1: Using the Helper Script
+
+<Steps>
+  <Step title="Create Certificate Directories">
+    ```bash
+    mkdir -p certbot/conf certbot/www
+    ```
+  </Step>
+
+  <Step title="Initialize SSL Certificates">
+    ```bash
+    ./scripts/nginx.sh ssl-init
+    ```
+
+    Follow the prompts to enter your email and domain name.
+  </Step>
+
+  <Step title="Verify Certificate">
+    Check certificate information:
+
+    ```bash
+    ./scripts/nginx.sh ssl-info
+    ```
+  </Step>
+</Steps>
+
+### Option 2: Manual Certificate Setup
+
+<Steps>
+  <Step title="Prepare Directories">
+    ```bash
+    mkdir -p certbot/conf certbot/www
+    ```
+  </Step>
+
+  <Step title="Start nginx Temporarily">
+    Start nginx to handle the ACME challenge:
+
+    ```bash
+    docker compose up -d nginx
+    ```
+  </Step>
+
+  <Step title="Obtain Certificate">
+    Run certbot to obtain certificates:
+
+    ```bash
+    docker compose run --rm certbot certonly \
+      --webroot \
+      --webroot-path=/var/www/certbot \
+      --email your-email@example.com \
+      --agree-tos \
+      --no-eff-email \
+      -d headscale.example.com
+    ```
+
+    <Note>
+    Replace `your-email@example.com` with your actual email address. This is used for certificate expiration notifications.
+    </Note>
+  </Step>
+
+  <Step title="Restart nginx">
+    Restart nginx to load the new certificates:
+
+    ```bash
+    docker compose restart nginx
+    ```
+  </Step>
+</Steps>
+
+## Start Production Stack
+
+<Warning>
+Do NOT create a `docker-compose.override.yml` file for production. The base `docker-compose.yml` is already configured for production.
+</Warning>
+
+<Steps>
+  <Step title="Start All Services">
+    ```bash
+    docker compose up -d
+    ```
+  </Step>
+
+  <Step title="Check Service Status">
+    Verify all services are running:
+
+    ```bash
+    docker compose ps
+    ```
+
+    All services should show status "Up" or "healthy".
+  </Step>
+
+  <Step title="View Logs">
+    Monitor logs for any errors:
+
+    ```bash
+    # View all logs
+    docker compose logs -f
+
+    # View specific service
+    docker compose logs -f headscale
+    docker compose logs -f nginx
+    ```
+  </Step>
+
+  <Step title="Test HTTPS Endpoint">
+    Verify the HTTPS endpoint is working:
+
+    ```bash
+    curl https://headscale.example.com/health
+    ```
+
+    Expected response:
+    ```json
+    {"status":"pass"}
+    ```
+  </Step>
+</Steps>
+
+## Initial Configuration
+
+### Generate API Key
+
+Create an API key for Headplane:
+
+```bash
+docker exec headscale headscale apikeys create --expiration 999d
+```
+
+Update `.env` with the generated key:
+
+```bash
+HEADPLANE_API_KEY=<your-generated-key>
+```
+
+Restart Headplane:
+
+```bash
+docker compose restart headplane
+```
+
+### Create First User and Device
+
+```bash
+# Create a user
+./scripts/headscale.sh users create admin
+
+# Generate pre-auth key
+./scripts/headscale.sh keys create admin --reusable --expiration 24h
+```
+
+Save the pre-auth key for connecting devices.
+
+### Connect Your First Device
+
+<Tabs>
+  <Tab title="Linux/macOS">
+    ```bash
+    sudo tailscale up --login-server https://headscale.example.com --authkey YOUR_KEY --accept-routes
+    ```
+  </Tab>
+
+  <Tab title="Windows">
+    Open PowerShell as Administrator:
+
+    ```powershell
+    tailscale up --login-server https://headscale.example.com --authkey YOUR_KEY --accept-routes
+    ```
+  </Tab>
+
+  <Tab title="Mobile (iOS/Android)">
+    1. Install Tailscale app from App Store or Google Play
+    2. Open the app
+    3. Tap "Use custom control server"
+    4. Enter: `https://headscale.example.com`
+    5. Tap "Continue"
+    6. Enter your pre-auth key when prompted
+  </Tab>
+</Tabs>
+
+## Production Architecture
+
+```
+Internet (Ports 80/443)
+    |
+    v
+nginx Reverse Proxy
+    ├── SSL/TLS Termination
+    ├── Rate Limiting
+    ├── Security Headers
+    └── HTTP -> HTTPS Redirect
+    |
+    v
+Headscale Server (:8080)
+    ├── Control Plane API
+    ├── WebSocket Support
+    └── Health/Metrics
+    |
+    v
+PostgreSQL Database
+    └── Persistent Storage
+
+Headplane UI (:3000)
+    └── Web Management Interface
+
+Certbot
+    └── Automated SSL Renewal
+```
+
+## Security Configuration
+
+### nginx Security Features
+
+The production `nginx.conf` includes:
+
+- **SSL/TLS**: TLS 1.2 and 1.3 with strong cipher suites
+- **HSTS**: HTTP Strict Transport Security with preload
+- **Rate Limiting**: Protection against DDoS attacks
+- **Security Headers**: X-Frame-Options, CSP, X-Content-Type-Options
+- **OCSP Stapling**: Fast certificate validation
+
+### Rate Limiting Configuration
+
+From `nginx.conf`:
+
+```nginx
+# Rate limiting zones
+limit_req_zone $binary_remote_addr zone=general:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=api:10m rate=30r/s;
+limit_req_zone $binary_remote_addr zone=health:10m rate=100r/s;
+
+# Connection limit per IP
+limit_conn_zone $binary_remote_addr zone=addr:10m;
+```
+
+Adjust these values based on your traffic patterns.
+
+### Firewall Rules
+
+Minimal firewall configuration:
+
+```bash
+# Allow only essential ports
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 22/tcp    # SSH
+sudo ufw allow 80/tcp    # HTTP (for ACME challenges)
+sudo ufw allow 443/tcp   # HTTPS
+sudo ufw enable
+```
+
+### Restrict Metrics Endpoint
+
+Uncomment in `nginx.conf` to restrict metrics access:
+
+```nginx
+location = /metrics {
+    # Restrict to internal networks only
+    allow 127.0.0.1;
+    allow 10.0.0.0/8;
+    allow 172.16.0.0/12;
+    allow 192.168.0.0/16;
+    deny all;
+
+    proxy_pass http://headscale_backend/metrics;
+}
+```
+
+## Production Maintenance
+
+### Certificate Renewal
+
+Certificates are automatically renewed by certbot every 12 hours.
+
+**Check certificate expiration:**
+
+```bash
+./scripts/nginx.sh ssl-info
+```
+
+**Manual renewal (if needed):**
+
+```bash
+docker compose run --rm certbot renew
+docker compose restart nginx
+```
+
+**Force renewal (testing):**
+
+```bash
+docker compose run --rm certbot renew --force-renewal
+```
+
+### Database Backups
+
+Create automated backups:
+
+```bash
+# Manual backup
+./scripts/backup.sh
+
+# Backups are saved to ./backups/
+ls -lh backups/
+```
+
+**Backup script contents:**
+
+```bash
+# PostgreSQL backup
+docker exec headscale-db pg_dump -U headscale headscale > backup.sql
+
+# Full system backup
+tar -czf headscale-backup-$(date +%Y%m%d).tar.gz config/ data/ headplane/
+```
+
+**Setup automated backups with cron:**
+
+```bash
+# Edit crontab
+crontab -e
+
+# Add daily backup at 2 AM
+0 2 * * * cd /path/to/headscale-tailscale-docker && ./scripts/backup.sh
+```
+
+### Updates
+
+Update Docker images:
+
+```bash
+# Pull latest images
+docker compose pull
+
+# Restart with new images
+docker compose up -d
+
+# Check logs
+docker compose logs -f
+```
+
+### Monitoring
+
+<Tabs>
+  <Tab title="Health Checks">
+    ```bash
+    # Service health
+    ./scripts/nginx.sh health
+
+    # Individual service status
+    docker compose ps
+
+    # Test HTTPS endpoint
+    curl https://headscale.example.com/health
+    ```
+  </Tab>
+
+  <Tab title="Logs">
+    ```bash
+    # nginx access logs
+    ./scripts/nginx.sh access-logs 20
+
+    # nginx error logs
+    ./scripts/nginx.sh error-logs 20
+
+    # Follow all logs
+    docker compose logs -f
+    ```
+  </Tab>
+
+  <Tab title="Metrics">
+    ```bash
+    # View Prometheus metrics
+    curl http://localhost:9090/metrics
+
+    # Resource usage
+    docker stats
+
+    # Disk usage
+    du -sh data/ postgres-data/
+    ```
+  </Tab>
+</Tabs>
+
+## Troubleshooting
+
+### SSL Certificate Issues
+
+**Certificate not found:**
+
+```bash
+# Check if certificates exist
+ls -la certbot/conf/live/headscale.example.com/
+
+# View certbot logs
+docker compose logs certbot
+
+# Try obtaining certificate again
+docker compose run --rm certbot certonly --webroot \
+  --webroot-path=/var/www/certbot \
+  --email your-email@example.com \
+  --agree-tos \
+  -d headscale.example.com
+```
+
+**Certificate expired:**
+
+```bash
+# Check expiration
+./scripts/nginx.sh ssl-info
+
+# Force renewal
+docker compose run --rm certbot renew --force-renewal
+docker compose restart nginx
+```
+
+### nginx Won't Start
+
+```bash
+# Test configuration
+./scripts/nginx.sh test
+
+# Check error logs
+./scripts/nginx.sh error-logs 50
+
+# Verify ports not in use
+sudo lsof -i :80
+sudo lsof -i :443
+```
+
+### Database Connection Failed
+
+<Warning>
+Verify password synchronization between `.env` and `config/config.yaml`.
+</Warning>
+
+```bash
+# Check database health
+docker compose exec postgres pg_isready
+
+# Test connection
+docker exec -it headscale-db psql -U headscale -c "SELECT 1;"
+
+# View database logs
+docker compose logs postgres
+```
+
+### Performance Issues
+
+```bash
+# Check resource usage
+docker stats
+
+# Check disk space
+df -h
+
+# Check database size
+docker exec -it headscale-db psql -U headscale -c "\l+"
+
+# Vacuum database
+docker exec -it headscale-db psql -U headscale -c "VACUUM ANALYZE;"
+```
+
+## Switching from Development to Production
+
+<Steps>
+  <Step title="Stop Development Stack">
+    ```bash
+    docker compose down
+    ```
+  </Step>
+
+  <Step title="Remove Override File">
+    ```bash
+    # Remove development override
+    rm docker-compose.override.yml
+    ```
+  </Step>
+
+  <Step title="Update Environment">
+    ```bash
+    nano .env
+    # Change HEADSCALE_DOMAIN to your production domain
+    ```
+  </Step>
+
+  <Step title="Update Headscale Config">
+    ```bash
+    nano config/config.yaml
+    # Change server_url to https://your-domain.com
+    ```
+  </Step>
+
+  <Step title="Setup SSL Certificates">
+    ```bash
+    ./scripts/nginx.sh ssl-init
+    ```
+  </Step>
+
+  <Step title="Start Production Stack">
+    ```bash
+    docker compose up -d
+    ```
+  </Step>
+</Steps>
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Regular Backups" icon="database">
+    Set up automated daily backups using cron jobs
+  </Card>
+  <Card title="Monitor Logs" icon="file-lines">
+    Regularly review logs for errors and suspicious activity
+  </Card>
+  <Card title="Update Regularly" icon="arrow-up">
+    Keep Docker images and OS packages up to date
+  </Card>
+  <Card title="Strong Passwords" icon="lock">
+    Use strong, randomly generated passwords for all services
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Docker Compose Reference" icon="docker" href="/deployment/docker-compose">
+    Learn about all Docker Compose services and configuration
+  </Card>
+  <Card title="Local Development" icon="laptop-code" href="/deployment/local-development">
+    Set up a local development environment
+  </Card>
+</CardGroup>

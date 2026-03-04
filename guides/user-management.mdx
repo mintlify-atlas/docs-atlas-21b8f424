@@ -1,0 +1,460 @@
+---
+title: User Management
+description: Create and manage users in your Headscale network
+---
+
+Users in Headscale organize and isolate nodes (devices) into separate namespaces. Each user owns a set of nodes and can have independent ACL policies applied.
+
+## Creating Users
+
+<Tabs>
+  <Tab title="Docker Command">
+    ```bash
+    docker exec headscale headscale users create USERNAME
+    ```
+    
+    Example:
+    ```bash
+    docker exec headscale headscale users create alice
+    docker exec headscale headscale users create bob
+    docker exec headscale headscale users create family
+    ```
+  </Tab>
+
+  <Tab title="Helper Script">
+    ```bash
+    ./scripts/headscale.sh users create USERNAME
+    ```
+    
+    Example:
+    ```bash
+    ./scripts/headscale.sh users create alice
+    ```
+  </Tab>
+
+  <Tab title="Headplane GUI">
+    1. Open http://localhost:3001/admin/
+    2. Go to **Users** page
+    3. Click **Create User**
+    4. Enter username
+    5. Click **Save**
+  </Tab>
+</Tabs>
+
+## Listing Users
+
+<Tabs>
+  <Tab title="Docker Command">
+    ```bash
+    docker exec headscale headscale users list
+    ```
+    
+    Output:
+    ```
+    ID | Name   | Created
+    1  | alice  | 2024-01-15 10:30:00
+    2  | bob    | 2024-01-15 11:45:00
+    3  | family | 2024-01-16 09:00:00
+    ```
+  </Tab>
+
+  <Tab title="Helper Script">
+    ```bash
+    ./scripts/headscale.sh users list
+    ```
+  </Tab>
+
+  <Tab title="Headplane GUI">
+    1. Open http://localhost:3001/admin/
+    2. Go to **Users** page
+    3. View all users with their node counts
+  </Tab>
+</Tabs>
+
+## User Organization Strategies
+
+### Strategy 1: Personal Users
+
+Create one user per person:
+
+```bash
+docker exec headscale headscale users create alice
+docker exec headscale headscale users create bob
+docker exec headscale headscale users create charlie
+```
+
+**Use case**: Family network where each person has their own devices.
+
+**Benefits**:
+- Clear ownership of devices
+- Easy to apply per-user ACL rules
+- Simple to revoke access by removing a user
+
+### Strategy 2: Functional Users
+
+Create users based on function or role:
+
+```bash
+docker exec headscale headscale users create personal
+docker exec headscale headscale users create servers
+docker exec headscale headscale users create iot
+docker exec headscale headscale users create guests
+```
+
+**Use case**: Home lab or small business with different device types.
+
+**Benefits**:
+- Groups similar devices together
+- Easier to manage device categories
+- Simplified ACL policies based on function
+
+### Strategy 3: Hybrid Approach
+
+Combine personal and functional users:
+
+```bash
+# Personal users
+docker exec headscale headscale users create admin
+
+# Functional users
+docker exec headscale headscale users create infrastructure
+docker exec headscale headscale users create applications
+docker exec headscale headscale users create guests
+```
+
+**Use case**: More complex networks with both personal and shared resources.
+
+## Managing User Devices
+
+### View Nodes by User
+
+<CodeGroup>
+```bash List All Nodes
+docker exec headscale headscale nodes list
+```
+
+```bash Filter by User
+docker exec headscale headscale nodes list | grep alice
+```
+
+```bash Using Helper Script
+./scripts/headscale.sh nodes list
+```
+</CodeGroup>
+
+### Using Headplane GUI
+
+1. Open http://localhost:3001/admin/
+2. Go to **Users** page
+3. Click on a user to see all their devices
+4. View device details, IP addresses, and online status
+
+## Pre-Auth Keys per User
+
+Each user needs their own pre-auth keys to connect devices.
+
+<Steps>
+  <Step title="Create a pre-auth key for a user">
+    <Tabs>
+      <Tab title="Docker Command">
+        ```bash
+        docker exec headscale headscale preauthkeys create --user alice --reusable --expiration 24h
+        ```
+      </Tab>
+      <Tab title="Helper Script">
+        ```bash
+        ./scripts/headscale.sh keys create alice --reusable --expiration 24h
+        ```
+      </Tab>
+      <Tab title="Headplane GUI">
+        1. Open http://localhost:3001/admin/
+        2. Go to **Pre-Auth Keys**
+        3. Click **Create New Key**
+        4. Select user: `alice`
+        5. Configure options (reusable, expiration, tags)
+        6. Click **Create**
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="List keys for a user">
+    ```bash
+    docker exec headscale headscale preauthkeys list --user alice
+    ```
+    
+    Or:
+    ```bash
+    ./scripts/headscale.sh keys list alice
+    ```
+  </Step>
+
+  <Step title="Expire a key">
+    ```bash
+    docker exec headscale headscale preauthkeys expire --user alice --key KEY_ID
+    ```
+  </Step>
+</Steps>
+
+## User-Based ACL Policies
+
+Control access between users with ACL policies in `config/policy.json`:
+
+```json policy.json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["alice"],
+      "dst": ["bob:*"],
+      "comment": "Alice can access all of Bob's devices"
+    },
+    {
+      "action": "accept",
+      "src": ["bob"],
+      "dst": ["alice:80,443"],
+      "comment": "Bob can only access Alice's web services"
+    },
+    {
+      "action": "accept",
+      "src": ["servers"],
+      "dst": ["*:*"],
+      "comment": "Server user can access everything"
+    }
+  ]
+}
+```
+
+### Example: Isolate Guest User
+
+```json policy.json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["guests"],
+      "dst": ["servers:80,443"],
+      "comment": "Guests can only access web servers"
+    },
+    {
+      "action": "accept",
+      "src": ["alice", "bob"],
+      "dst": ["*:*"],
+      "comment": "Regular users have full access"
+    }
+  ]
+}
+```
+
+## Deleting Users
+
+<Warning>
+  Deleting a user will remove all associated nodes and pre-auth keys. This action cannot be undone.
+</Warning>
+
+<Steps>
+  <Step title="Delete a user">
+    <Tabs>
+      <Tab title="Docker Command">
+        ```bash
+        docker exec headscale headscale users destroy USERNAME
+        ```
+      </Tab>
+      <Tab title="Helper Script">
+        ```bash
+        ./scripts/headscale.sh users destroy USERNAME
+        ```
+        
+        The script will prompt for confirmation:
+        ```
+        Warning: This will delete user 'USERNAME' and all associated data
+        Are you sure? (yes/no):
+        ```
+      </Tab>
+      <Tab title="Headplane GUI">
+        1. Open http://localhost:3001/admin/
+        2. Go to **Users** page
+        3. Find the user
+        4. Click **Delete**
+        5. Confirm deletion
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Verify deletion">
+    ```bash
+    docker exec headscale headscale users list
+    ```
+    
+    The deleted user should no longer appear in the list.
+  </Step>
+</Steps>
+
+## User Best Practices
+
+### Naming Conventions
+
+- **Lowercase names**: Use lowercase for consistency (`alice`, not `Alice`)
+- **No spaces**: Use hyphens or underscores (`john-smith` or `john_smith`)
+- **Descriptive names**: Make purpose clear (`home-servers`, `guest-wifi`)
+- **Avoid special characters**: Stick to letters, numbers, hyphens, and underscores
+
+### Security Recommendations
+
+<CardGroup cols={2}>
+  <Card title="Separate Privileges" icon="shield">
+    Create separate users for different trust levels:
+    - `admin` - Full access
+    - `personal` - Your devices
+    - `guests` - Limited access
+    - `iot` - IoT devices with restricted access
+  </Card>
+
+  <Card title="Regular Audits" icon="magnifying-glass">
+    Periodically review users and their devices:
+    ```bash
+    docker exec headscale headscale users list
+    docker exec headscale headscale nodes list
+    ```
+  </Card>
+
+  <Card title="Short-Lived Keys" icon="clock">
+    Create pre-auth keys with short expiration:
+    ```bash
+    # 24 hours for testing
+    --expiration 24h
+    
+    # 1 hour for production
+    --expiration 1h
+    ```
+  </Card>
+
+  <Card title="Single-Use Keys" icon="key">
+    For one-time device additions, omit `--reusable`:
+    ```bash
+    docker exec headscale headscale preauthkeys create \
+      --user alice \
+      --expiration 1h
+    ```
+  </Card>
+</CardGroup>
+
+### Tag-Based Organization
+
+Instead of creating many users, use tags within a single user:
+
+```bash
+# Create keys with tags
+docker exec headscale headscale preauthkeys create \
+  --user admin \
+  --reusable \
+  --expiration 24h \
+  --tags tag:personal
+
+docker exec headscale headscale preauthkeys create \
+  --user admin \
+  --reusable \
+  --expiration 24h \
+  --tags tag:servers
+```
+
+Define tag owners in `config/policy.json`:
+
+```json policy.json
+{
+  "groups": {
+    "group:admins": []
+  },
+  "tagOwners": {
+    "tag:personal": ["group:admins"],
+    "tag:servers": ["group:admins"],
+    "tag:guests": ["group:admins"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:personal"],
+      "dst": ["tag:servers:*"]
+    }
+  ]
+}
+```
+
+## Migration Between Users
+
+Currently, Headscale doesn't support moving nodes between users. To reassign a device:
+
+<Steps>
+  <Step title="Remove node from old user">
+    ```bash
+    docker exec headscale headscale nodes delete --identifier NODE_ID
+    ```
+  </Step>
+
+  <Step title="Create new pre-auth key for target user">
+    ```bash
+    docker exec headscale headscale preauthkeys create --user newuser --expiration 1h
+    ```
+  </Step>
+
+  <Step title="Reconnect device with new key">
+    ```bash
+    sudo tailscale down
+    sudo tailscale up --login-server http://localhost:8000 --authkey NEW_KEY
+    ```
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+### User Creation Fails
+
+**Error**: "user already exists"
+
+```bash
+# List existing users to check
+docker exec headscale headscale users list
+
+# Use a different name
+docker exec headscale headscale users create alice2
+```
+
+### Cannot Delete User
+
+**Error**: "user has nodes"
+
+<Steps>
+  <Step title="List user's nodes">
+    ```bash
+    docker exec headscale headscale nodes list | grep username
+    ```
+  </Step>
+
+  <Step title="Delete all user's nodes first">
+    ```bash
+    docker exec headscale headscale nodes delete --identifier NODE_ID
+    ```
+  </Step>
+
+  <Step title="Then delete the user">
+    ```bash
+    docker exec headscale headscale users destroy username
+    ```
+  </Step>
+</Steps>
+
+### Pre-Auth Key Not Working
+
+```bash
+# Check if key exists and hasn't expired
+docker exec headscale headscale preauthkeys list --user username
+
+# Create a new key if needed
+docker exec headscale headscale preauthkeys create --user username --expiration 24h
+```
+
+## Next Steps
+
+- [Connect devices with pre-auth keys](/guides/connecting-devices)
+- [Manage nodes within users](/guides/node-management)
+- [Configure ACL policies](/guides/routes)
+- [Use the web interface](/guides/web-gui)

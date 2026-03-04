@@ -1,0 +1,586 @@
+---
+title: DNS and MagicDNS
+description: Configure MagicDNS for automatic hostname resolution in your Headscale network
+---
+
+MagicDNS provides automatic DNS resolution for devices on your Headscale network, allowing you to access devices by name instead of IP address.
+
+## What is MagicDNS?
+
+MagicDNS automatically creates DNS records for all devices in your network:
+
+- Access devices by hostname: `ssh myserver` instead of `ssh 100.64.0.10`
+- Full domain names: `myserver.headscale.net`
+- Works across all devices in your network
+- No manual DNS configuration needed
+
+## MagicDNS Configuration
+
+MagicDNS is configured in `config/config.yaml`:
+
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 1.0.0.1
+```
+
+### Configuration Options
+
+| Option | Description | Example |
+|--------|-------------|---------|
+| `magic_dns` | Enable/disable MagicDNS | `true` or `false` |
+| `base_domain` | Domain suffix for devices | `headscale.net` or `example.com` |
+| `nameservers.global` | Upstream DNS servers | `["1.1.1.1", "8.8.8.8"]` |
+
+### Change Base Domain
+
+<Steps>
+  <Step title="Edit configuration">
+    ```yaml config/config.yaml
+    dns:
+      magic_dns: true
+      base_domain: mynetwork.local  # Your custom domain
+      nameservers:
+        global:
+          - 1.1.1.1
+          - 1.0.0.1
+    ```
+  </Step>
+
+  <Step title="Restart Headscale">
+    ```bash
+    docker compose restart headscale
+    ```
+  </Step>
+
+  <Step title="Reconnect devices">
+    On each device:
+    ```bash
+    sudo tailscale down
+    sudo tailscale up --login-server http://localhost:8000
+    ```
+  </Step>
+</Steps>
+
+## Using MagicDNS
+
+Once enabled, access devices by hostname:
+
+<Tabs>
+  <Tab title="SSH">
+    ```bash
+    # Instead of
+    ssh user@100.64.0.10
+    
+    # Use
+    ssh user@myserver
+    
+    # Or full domain
+    ssh user@myserver.headscale.net
+    ```
+  </Tab>
+
+  <Tab title="HTTP/HTTPS">
+    ```bash
+    # Access web interfaces
+    curl http://myserver
+    curl http://myserver.headscale.net
+    
+    # In browser
+    http://myserver:8080
+    https://myserver.headscale.net
+    ```
+  </Tab>
+
+  <Tab title="Ping">
+    ```bash
+    # Test connectivity
+    ping myserver
+    ping myserver.headscale.net
+    ```
+  </Tab>
+
+  <Tab title="Database">
+    ```bash
+    # Connect to database
+    psql -h postgres-server.headscale.net -U user
+    
+    # In connection string
+    postgres://user:pass@postgres-server.headscale.net:5432/db
+    ```
+  </Tab>
+</Tabs>
+
+## Custom DNS Records
+
+Add custom DNS records for non-Tailscale devices:
+
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 1.0.0.1
+  
+  extra_records:
+    - name: nas
+      type: A
+      value: 192.168.1.100
+    
+    - name: router
+      type: A
+      value: 192.168.1.1
+    
+    - name: printer
+      type: A
+      value: 192.168.1.50
+```
+
+Now you can access these devices:
+
+```bash
+ssh admin@nas.headscale.net
+curl http://router.headscale.net
+ping printer.headscale.net
+```
+
+## Split DNS
+
+Route specific domains through your Tailscale network:
+
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 1.0.0.1
+    
+    restricted_nameservers:
+      "internal.company.com":
+        - 192.168.1.53
+      
+      "home.local":
+        - 192.168.1.1
+      
+      "lab.internal":
+        - 10.0.1.53
+```
+
+### Split DNS Use Cases
+
+<CardGroup cols={2}>
+  <Card title="Internal Services" icon="building">
+    Route company domain queries to internal DNS:
+    ```yaml
+    "internal.company.com":
+      - 192.168.1.53
+    ```
+  </Card>
+
+  <Card title="Home Lab" icon="flask">
+    Resolve home lab domains:
+    ```yaml
+    "lab.home":
+      - 192.168.1.1
+    ```
+  </Card>
+
+  <Card title="Multiple Locations" icon="location-dot">
+    Different DNS servers per location:
+    ```yaml
+    "office.local":
+      - 10.0.1.1
+    "home.local":
+      - 192.168.1.1
+    ```
+  </Card>
+
+  <Card title="Development" icon="code">
+    Route dev domains to dev DNS:
+    ```yaml
+    "dev.local":
+      - 10.0.10.53
+    ```
+  </Card>
+</CardGroup>
+
+## Custom Nameservers
+
+### Global Nameservers
+
+Used for all DNS queries not handled by MagicDNS:
+
+<Tabs>
+  <Tab title="Cloudflare">
+    ```yaml config/config.yaml
+    nameservers:
+      global:
+        - 1.1.1.1
+        - 1.0.0.1
+    ```
+  </Tab>
+
+  <Tab title="Google">
+    ```yaml config/config.yaml
+    nameservers:
+      global:
+        - 8.8.8.8
+        - 8.8.4.4
+    ```
+  </Tab>
+
+  <Tab title="Quad9">
+    ```yaml config/config.yaml
+    nameservers:
+      global:
+        - 9.9.9.9
+        - 149.112.112.112
+    ```
+  </Tab>
+
+  <Tab title="Local DNS">
+    ```yaml config/config.yaml
+    nameservers:
+      global:
+        - 192.168.1.1
+        - 1.1.1.1
+    ```
+  </Tab>
+</Tabs>
+
+### DNS Over HTTPS (DoH)
+
+For enhanced privacy, use DNS over HTTPS:
+
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  nameservers:
+    global:
+      - https://cloudflare-dns.com/dns-query
+      - https://dns.google/dns-query
+```
+
+## Hostname Management
+
+### Set Custom Hostname
+
+When connecting a device:
+
+```bash
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --authkey YOUR_KEY \
+  --hostname my-custom-name
+```
+
+The device will be accessible as:
+- `my-custom-name`
+- `my-custom-name.headscale.net`
+
+### Change Hostname
+
+<Steps>
+  <Step title="Disconnect from network">
+    ```bash
+    sudo tailscale down
+    ```
+  </Step>
+
+  <Step title="Reconnect with new hostname">
+    ```bash
+    sudo tailscale up \
+      --login-server http://localhost:8000 \
+      --authkey YOUR_KEY \
+      --hostname new-name
+    ```
+  </Step>
+
+  <Step title="Verify new name">
+    ```bash
+    tailscale status
+    ```
+  </Step>
+</Steps>
+
+### Hostname Conflicts
+
+If multiple devices have the same hostname, use full domain:
+
+```bash
+# Might be ambiguous
+ssh myserver
+
+# Explicit with user prefix
+ssh alice.myserver.headscale.net
+ssh bob.myserver.headscale.net
+```
+
+## Testing DNS Resolution
+
+### Verify MagicDNS is Working
+
+<CodeGroup>
+```bash Lookup Device
+nslookup myserver.headscale.net
+```
+
+```bash Reverse Lookup
+nslookup 100.64.0.10
+```
+
+```bash Using dig
+dig myserver.headscale.net
+```
+
+```bash Test Connectivity
+ping myserver.headscale.net
+```
+</CodeGroup>
+
+### Check DNS Configuration
+
+```bash
+# View Tailscale DNS settings
+tailscale status --json | jq .MagicDNSSuffix
+
+# Check resolv.conf (Linux)
+cat /etc/resolv.conf
+
+# Verify DNS servers
+tailscale status --json | jq .DNS
+```
+
+## DNS in Docker Containers
+
+When running Tailscale in Docker, DNS may need special configuration:
+
+```yaml docker-compose.yml
+services:
+  myapp:
+    image: myapp:latest
+    network_mode: "service:tailscale"
+    depends_on:
+      - tailscale
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    hostname: myapp-container
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_LOGIN_SERVER=http://host.docker.internal:8000
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_ACCEPT_DNS=true  # Enable MagicDNS
+    volumes:
+      - tailscale-data:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    restart: unless-stopped
+
+volumes:
+  tailscale-data:
+```
+
+## Advanced DNS Configuration
+
+### DNS Search Domains
+
+Add search domains for shorter names:
+
+```yaml config/config.yaml
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  
+  search_domains:
+    - headscale.net
+    - local
+    - home
+```
+
+Now you can use:
+```bash
+# Instead of
+ssh myserver.headscale.net
+
+# Just use
+ssh myserver
+```
+
+### Per-User DNS Settings
+
+Use ACL policies to control DNS access:
+
+```json config/policy.json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:personal"],
+      "dst": ["192.168.1.53:53"],
+      "comment": "Personal devices can query home DNS"
+    },
+    {
+      "action": "accept",
+      "src": ["tag:guests"],
+      "dst": ["*:*"],
+      "comment": "Guests cannot access DNS server"
+    }
+  ]
+}
+```
+
+## Troubleshooting
+
+### MagicDNS Not Working
+
+<Steps>
+  <Step title="Verify MagicDNS is enabled">
+    ```yaml config/config.yaml
+    dns:
+      magic_dns: true  # Must be true
+      base_domain: headscale.net
+    ```
+  </Step>
+
+  <Step title="Check Tailscale DNS settings">
+    ```bash
+    tailscale status --json | jq .MagicDNSSuffix
+    # Should return: "headscale.net"
+    ```
+  </Step>
+
+  <Step title="Restart Headscale after config changes">
+    ```bash
+    docker compose restart headscale
+    ```
+  </Step>
+
+  <Step title="Reconnect devices">
+    ```bash
+    sudo tailscale down
+    sudo tailscale up --login-server http://localhost:8000
+    ```
+  </Step>
+</Steps>
+
+### DNS Resolution Slow
+
+```yaml config/config.yaml
+# Use faster DNS servers
+nameservers:
+  global:
+    - 1.1.1.1        # Cloudflare (usually fastest)
+    - 8.8.8.8        # Google
+```
+
+### Cannot Resolve Hostnames
+
+```bash
+# Test if device is reachable by IP
+ping 100.64.0.10
+
+# If IP works but hostname doesn't, check DNS
+nslookup myserver.headscale.net
+
+# Verify MagicDNS is enabled on device
+tailscale status
+# Should show "MagicDNS: yes"
+```
+
+### Split DNS Not Working
+
+<Steps>
+  <Step title="Verify restricted nameserver is reachable">
+    ```bash
+    # From Tailscale network
+    ping 192.168.1.53
+    
+    # Test DNS query
+    dig @192.168.1.53 internal.company.com
+    ```
+  </Step>
+
+  <Step title="Ensure subnet route is enabled">
+    ```bash
+    docker exec headscale headscale routes list
+    # Verify route to DNS server subnet is enabled
+    ```
+  </Step>
+
+  <Step title="Check ACL allows DNS traffic">
+    ```json config/policy.json
+    {
+      "acls": [
+        {
+          "action": "accept",
+          "src": ["*"],
+          "dst": ["192.168.1.53:53"]
+        }
+      ]
+    }
+    ```
+  </Step>
+</Steps>
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use Descriptive Hostnames" icon="tag">
+    ```bash
+    --hostname web-server-prod
+    --hostname db-primary
+    --hostname laptop-alice
+    ```
+    Makes it clear what each device is
+  </Card>
+
+  <Card title="Document DNS Records" icon="book">
+    Keep a list of custom DNS records:
+    ```yaml
+    extra_records:
+      - name: nas  # Network storage
+      - name: router  # Main gateway
+      - name: printer  # Office printer
+    ```
+  </Card>
+
+  <Card title="Use Reliable DNS Servers" icon="server">
+    Choose fast, reliable upstream DNS:
+    ```yaml
+    nameservers:
+      global:
+        - 1.1.1.1  # Primary
+        - 8.8.8.8  # Backup
+    ```
+  </Card>
+
+  <Card title="Test Before Production" icon="flask">
+    Test MagicDNS thoroughly:
+    ```bash
+    nslookup myserver.headscale.net
+    ping myserver
+    curl http://myserver
+    ```
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+- [Set up subnet routes for local DNS servers](/guides/routes)
+- [Configure ACL policies](/guides/routes#auto-approval-of-routes)
+- [Manage nodes with custom hostnames](/guides/node-management)
+- [Use the web GUI](/guides/web-gui)

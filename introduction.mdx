@@ -1,0 +1,179 @@
+---
+title: Headscale + Tailscale Docker Stack
+description: Production-ready Docker Compose setup for self-hosted Tailscale control plane
+mode: custom
+---
+
+<div className="relative overflow-hidden bg-gradient-to-br from-[#1F2937] via-[#374151] to-[#1F2937] dark:from-[#0f1117] dark:via-[#1a1d27] dark:to-[#0f1117] py-20">
+  <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div className="text-center">
+      <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold text-white dark:text-gray-100 mb-6">
+        Self-Hosted Tailscale Control Plane
+      </h1>
+      <p className="text-lg sm:text-xl text-gray-300 dark:text-gray-400 max-w-3xl mx-auto mb-8">
+        Run your own Headscale server with Docker Compose. Complete control over your mesh VPN network with web UI, automated SSL, and production-ready architecture.
+      </p>
+      <div className="flex flex-wrap justify-center gap-4">
+        <a
+          href="/quickstart"
+          className="inline-flex items-center px-6 py-3 bg-[#222222] hover:bg-[#333333] text-white font-semibold rounded-md transition-colors no-underline"
+        >
+          Get Started
+        </a>
+        <a
+          href="/quickstart-gui"
+          className="inline-flex items-center px-6 py-3 border border-white/30 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-md transition-colors no-underline"
+        >
+          GUI Quick Start
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div className="mt-16 mb-16 max-w-5xl mx-auto px-6">
+  <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-4">Quick start</h2>
+  <p className="text-base text-gray-600 dark:text-gray-400 mb-8">
+    Get your Headscale server running in minutes
+  </p>
+
+  <Steps>
+    <Step title="Clone and configure">
+      Clone the repository and copy the environment file:
+      
+      ```bash
+      git clone https://github.com/organicnz/headscale-tailscale-docker.git
+      cd headscale-tailscale-docker
+      cp .env.example .env
+      ```
+    </Step>
+
+    <Step title="Start the stack">
+      Launch all services with Docker Compose:
+      
+      ```bash
+      docker compose up -d
+      ```
+      
+      <Info>Services include Headscale, PostgreSQL, nginx reverse proxy, Headplane web GUI, and certbot for SSL.</Info>
+    </Step>
+
+    <Step title="Create a user and pre-auth key">
+      Generate credentials for connecting devices:
+      
+      ```bash
+      docker exec headscale headscale users create myuser
+      docker exec headscale headscale preauthkeys create --user myuser --reusable --expiration 24h
+      ```
+      
+      Save the generated key for device registration.
+    </Step>
+
+    <Step title="Connect your first device">
+      On any device with Tailscale installed:
+      
+      ```bash
+      sudo tailscale up --login-server http://localhost:8000 --authkey YOUR_KEY
+      ```
+      
+      Your device is now connected to your private mesh network!
+    </Step>
+  </Steps>
+</div>
+
+<div className="mt-16 mb-16 max-w-5xl mx-auto px-6">
+  <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-4">Features</h2>
+  <p className="text-base text-gray-600 dark:text-gray-400 mb-8">
+    Everything you need for a production mesh VPN
+  </p>
+
+  <CardGroup cols={3}>
+    <Card title="Web GUI" icon="window" href="/guides/web-gui">
+      Headplane web interface for managing users, nodes, and keys without CLI
+    </Card>
+    <Card title="Production Ready" icon="shield-check" href="/deployment/production">
+      nginx reverse proxy with SSL/TLS, health checks, and automated certificate renewal
+    </Card>
+    <Card title="PostgreSQL Backend" icon="database" href="/configuration/database">
+      Reliable database with health monitoring and backup support
+    </Card>
+    <Card title="ACL Policies" icon="lock" href="/configuration/acl-policies">
+      Tag-based access control for granular network security
+    </Card>
+    <Card title="Helper Scripts" icon="terminal" href="/reference/headscale-script">
+      Management scripts for common operations and automation
+    </Card>
+    <Card title="MagicDNS" icon="globe" href="/guides/dns-magicdns">
+      Automatic DNS resolution for devices in your network
+    </Card>
+  </CardGroup>
+</div>
+
+<div className="mt-16 mb-16 max-w-5xl mx-auto px-6">
+  <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-4">Architecture</h2>
+  <p className="text-base text-gray-600 dark:text-gray-400 mb-8">
+    Production-grade infrastructure stack
+  </p>
+
+  <div className="bg-gray-50 dark:bg-[#1a1d27] border border-gray-200 dark:border-[#27272a] rounded-xl p-8">
+    ```
+    Internet
+       |
+       v
+    nginx Reverse Proxy (HTTP/HTTPS)
+       |
+       +-- Headscale Server (with PostgreSQL)
+       |
+       +-- Headplane Web GUI (:3001/admin/)
+       |
+       +-- Certbot (SSL/TLS certificates)
+    ```
+    
+    <div className="mt-6">
+      <p className="text-sm text-gray-600 dark:text-gray-400">
+        All services communicate via the <code className="text-xs">headscale-network</code> bridge network. 
+        PostgreSQL provides persistent storage, nginx handles SSL termination and routing, and Headplane 
+        offers a web-based management interface.
+      </p>
+    </div>
+  </div>
+</div>
+
+<div className="mt-16 mb-16 max-w-5xl mx-auto px-6">
+  <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-4">Explore documentation</h2>
+  <p className="text-base text-gray-600 dark:text-gray-400 mb-8">
+    Dive deeper into deployment, configuration, and operations
+  </p>
+
+  <CardGroup cols={2}>
+    <Card title="Deployment guides" icon="rocket" href="/deployment/production">
+      Learn how to deploy for local development or production environments
+    </Card>
+    <Card title="Configuration" icon="sliders" href="/configuration/headscale">
+      Configure Headscale, nginx, database, and ACL policies
+    </Card>
+    <Card title="User guides" icon="book-open" href="/guides/user-management">
+      Manage users, nodes, routes, and DNS settings
+    </Card>
+    <Card title="Operations" icon="wrench" href="/operations/backup-restore">
+      Backup, monitoring, security, and troubleshooting
+    </Card>
+  </CardGroup>
+</div>
+
+<div className="mt-20 mb-16 max-w-5xl mx-auto px-6">
+  <div className="bg-gradient-to-r from-[#222222] to-[#374151] dark:from-[#1a1d27] dark:to-[#242838] border border-transparent dark:border-[#27272a] rounded-xl p-8 sm:p-12 text-center">
+    <h2 className="text-3xl font-bold text-white dark:text-gray-100 mb-4">
+      Ready to get started?
+    </h2>
+    <p className="text-lg text-gray-300 dark:text-gray-400 max-w-2xl mx-auto mb-8">
+      Deploy your own Headscale server in minutes with our quick start guide
+    </p>
+    <a
+      href="/quickstart"
+      className="inline-flex items-center px-6 py-3 bg-white hover:bg-gray-100 text-[#222222] font-semibold rounded-md transition-colors no-underline"
+    >
+      View quick start guide
+    </a>
+  </div>
+</div>

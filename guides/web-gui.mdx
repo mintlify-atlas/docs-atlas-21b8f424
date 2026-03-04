@@ -1,0 +1,619 @@
+---
+title: Web GUI (Headplane)
+description: Manage your Headscale network using the Headplane web interface
+---
+
+Headplane is a modern web-based GUI for managing your Headscale server, providing an intuitive alternative to command-line management.
+
+## Accessing Headplane
+
+Headplane is included in the Docker stack and runs automatically:
+
+**URL**: http://localhost:3001/admin/
+
+<Warning>
+  Make sure to include the trailing slash (`/admin/`). Without it, you'll get a 404 error.
+</Warning>
+
+## Initial Setup
+
+<Steps>
+  <Step title="Generate an API key">
+    ```bash
+    docker exec headscale headscale apikeys create --expiration 999d
+    ```
+    
+    Copy the generated key (it's shown only once).
+  </Step>
+
+  <Step title="Open Headplane in browser">
+    Navigate to: http://localhost:3001/admin/
+  </Step>
+
+  <Step title="Login with API key">
+    Paste the API key into the login form and click **Login**.
+  </Step>
+</Steps>
+
+## Dashboard
+
+The dashboard provides an overview of your entire network:
+
+<CardGroup cols={2}>
+  <Card title="Network Overview" icon="chart-simple">
+    - Total nodes connected
+    - Online/offline status
+    - Active users
+    - Recent activity
+  </Card>
+
+  <Card title="Quick Stats" icon="gauge">
+    - Number of nodes per user
+    - Active routes
+    - Pre-auth keys created
+    - System health
+  </Card>
+
+  <Card title="Recent Events" icon="clock">
+    - New nodes connected
+    - Routes advertised
+    - Keys created
+    - Configuration changes
+  </Card>
+
+  <Card title="Health Status" icon="heart-pulse">
+    - Headscale service status
+    - Database connectivity
+    - API availability
+    - Version information
+  </Card>
+</CardGroup>
+
+## Managing Nodes
+
+### View All Nodes
+
+1. Click **Nodes** in the sidebar
+2. See all connected devices with:
+   - Hostname
+   - User/owner
+   - IP addresses (IPv4 and IPv6)
+   - Online/offline status
+   - Last seen timestamp
+   - Operating system
+   - Tags
+
+### Node Details
+
+Click any node to view detailed information:
+
+<Tabs>
+  <Tab title="General Info">
+    - Full hostname
+    - Node ID
+    - User/namespace
+    - Created date
+    - Last updated
+    - Tailscale version
+    - OS and architecture
+  </Tab>
+
+  <Tab title="Network Info">
+    - IPv4 address (100.64.x.x)
+    - IPv6 address (fd7a:115c:a1e0::)
+    - MagicDNS names
+    - Online status
+    - Last handshake time
+  </Tab>
+
+  <Tab title="Routes">
+    - Advertised routes
+    - Exit node status
+    - Enabled/disabled routes
+    - Subnet access
+  </Tab>
+
+  <Tab title="Tags">
+    - Applied ACL tags
+    - Tag owners
+    - Associated policies
+  </Tab>
+</Tabs>
+
+### Node Actions
+
+<CardGroup cols={2}>
+  <Card title="Rename" icon="pen">
+    1. Click node name
+    2. Edit hostname field
+    3. Save changes
+  </Card>
+
+  <Card title="Delete" icon="trash">
+    1. Select node
+    2. Click **Delete** button
+    3. Confirm deletion
+    
+    <Warning>
+      This removes the node from the network. It must reconnect with a new key.
+    </Warning>
+  </Card>
+
+  <Card title="Expire" icon="clock-rotate-left">
+    1. Select node
+    2. Click **Expire**
+    3. Node is marked as expired
+    
+    Useful for temporarily disabling access.
+  </Card>
+
+  <Card title="Tag" icon="tag">
+    1. Click node
+    2. Go to Tags section
+    3. Add or remove tags
+    4. Save changes
+  </Card>
+</CardGroup>
+
+## Managing Users
+
+### View Users
+
+1. Click **Users** in sidebar
+2. See all users with:
+   - Username
+   - Number of nodes
+   - Created date
+   - Node list preview
+
+### Create User
+
+<Steps>
+  <Step title="Click 'Create User'">
+    In the Users page, click the **Create User** button.
+  </Step>
+
+  <Step title="Enter username">
+    Type the username (lowercase, no spaces recommended).
+  </Step>
+
+  <Step title="Save">
+    Click **Save** to create the user.
+  </Step>
+
+  <Step title="Generate keys">
+    Create pre-auth keys for the new user to connect devices.
+  </Step>
+</Steps>
+
+### User Actions
+
+- **View nodes**: Click username to see all their devices
+- **Delete user**: Remove user and all associated nodes
+- **Generate keys**: Create pre-auth keys for the user
+
+## Pre-Auth Key Management
+
+### Create Pre-Auth Key
+
+<Steps>
+  <Step title="Navigate to Pre-Auth Keys">
+    Click **Pre-Auth Keys** in the sidebar.
+  </Step>
+
+  <Step title="Click 'Create New Key'">
+    Button is at the top of the page.
+  </Step>
+
+  <Step title="Configure key settings">
+    <Tabs>
+      <Tab title="Basic Settings">
+        - **User**: Select which user owns this key
+        - **Expiration**: Set how long the key is valid
+          - 1 hour (production)
+          - 24 hours (testing)
+          - 168 hours (7 days)
+          - Custom duration
+      </Tab>
+      <Tab title="Advanced Options">
+        - **Reusable**: Allow key to connect multiple devices
+        - **Ephemeral**: Auto-remove node on disconnect
+        - **Tags**: Apply ACL tags to nodes using this key
+          - `tag:personal`
+          - `tag:servers`
+          - `tag:guests`
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Create and copy key">
+    1. Click **Create**
+    2. Copy the generated key immediately
+    3. Store it securely
+    
+    <Warning>
+      The key is shown only once. You cannot retrieve it later.
+    </Warning>
+  </Step>
+</Steps>
+
+### View Active Keys
+
+See all pre-auth keys:
+- Key prefix (last few characters)
+- User/owner
+- Created date
+- Expiration date
+- Reusable status
+- Used/unused status
+
+### Expire Key
+
+1. Find the key in the list
+2. Click **Expire** button
+3. Key is immediately invalidated
+4. Cannot be used to connect new devices
+
+## Route Management
+
+### View Routes
+
+1. Click **Routes** in sidebar
+2. See all advertised routes:
+   - Node advertising the route
+   - Subnet/prefix (e.g., 192.168.1.0/24)
+   - Exit node routes (0.0.0.0/0)
+   - Enabled/disabled status
+
+### Approve Routes
+
+<Steps>
+  <Step title="Find the route">
+    Routes are listed with their advertising node and prefix.
+  </Step>
+
+  <Step title="Click 'Approve' or 'Enable'">
+    Button appears next to disabled routes.
+  </Step>
+
+  <Step title="Verify activation">
+    The route status changes to **Enabled** and clients can now use it.
+  </Step>
+</Steps>
+
+### Approve Exit Nodes
+
+Exit node routes are shown as `0.0.0.0/0` (IPv4) or `::/0` (IPv6):
+
+1. Find exit node route
+2. Click **Approve**
+3. Node can now route internet traffic
+
+### Disable Route
+
+1. Find enabled route
+2. Click **Disable**
+3. Clients can no longer use this route
+
+## ACL Policy Editor
+
+### Edit Policies
+
+<Steps>
+  <Step title="Navigate to Policies/Settings">
+    Click **Policies** or **Settings** in sidebar.
+  </Step>
+
+  <Step title="Edit policy JSON">
+    Use the built-in editor to modify `policy.json`:
+    ```json
+    {
+      "tagOwners": {
+        "tag:personal": ["group:admins"],
+        "tag:servers": ["group:admins"]
+      },
+      "acls": [
+        {
+          "action": "accept",
+          "src": ["tag:personal"],
+          "dst": ["tag:servers:22,80,443"]
+        }
+      ]
+    }
+    ```
+  </Step>
+
+  <Step title="Validate syntax">
+    The editor highlights JSON syntax errors.
+  </Step>
+
+  <Step title="Save changes">
+    Click **Save** to apply the new policy.
+  </Step>
+</Steps>
+
+### Policy Examples
+
+<Tabs>
+  <Tab title="Personal Network">
+    ```json
+    {
+      "tagOwners": {
+        "tag:personal": ["group:admins"],
+        "tag:servers": ["group:admins"]
+      },
+      "acls": [
+        {
+          "action": "accept",
+          "src": ["tag:personal"],
+          "dst": ["tag:servers:*"]
+        }
+      ]
+    }
+    ```
+  </Tab>
+
+  <Tab title="Guest Isolation">
+    ```json
+    {
+      "tagOwners": {
+        "tag:guests": ["group:admins"]
+      },
+      "acls": [
+        {
+          "action": "accept",
+          "src": ["tag:guests"],
+          "dst": ["tag:services:80,443"],
+          "comment": "Guests only access web services"
+        }
+      ]
+    }
+    ```
+  </Tab>
+
+  <Tab title="Multi-Tier">
+    ```json
+    {
+      "tagOwners": {
+        "tag:personal": ["group:admins"],
+        "tag:servers": ["group:admins"],
+        "tag:private": ["group:admins"]
+      },
+      "acls": [
+        {
+          "action": "accept",
+          "src": ["tag:personal"],
+          "dst": ["tag:servers:22,80,443", "tag:private:*"]
+        },
+        {
+          "action": "accept",
+          "src": ["tag:servers"],
+          "dst": ["tag:servers:*"]
+        }
+      ]
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## API Keys Management
+
+### Create Additional API Keys
+
+1. Go to **Settings** or **API Keys**
+2. Click **Create API Key**
+3. Set expiration (recommended: 365 days)
+4. Copy and store the key securely
+
+### Revoke API Key
+
+<Warning>
+  Revoking an API key will log out any sessions using that key.
+</Warning>
+
+1. Find the key in the list
+2. Click **Revoke** or **Delete**
+3. Confirm revocation
+
+## Headplane Configuration
+
+Headplane settings are in `headplane/config.yaml`:
+
+```yaml headplane/config.yaml
+headscale_url: http://headscale:8080
+api_key: YOUR_API_KEY_HERE
+cookie_secret: exactly_32_character_string_
+log_level: info
+```
+
+### Configuration Options
+
+| Option | Description | Example |
+|--------|-------------|---------|
+| `headscale_url` | Internal Headscale URL | `http://headscale:8080` |
+| `api_key` | Headscale API key | Generated from `headscale apikeys create` |
+| `cookie_secret` | Session encryption key | 32-character string |
+| `log_level` | Logging verbosity | `info`, `debug`, `warn` |
+
+## Troubleshooting
+
+### 404 Error When Accessing Headplane
+
+<Steps>
+  <Step title="Check URL has trailing slash">
+    ✅ Correct: `http://localhost:3001/admin/`
+    
+    ❌ Wrong: `http://localhost:3001`
+  </Step>
+
+  <Step title="Verify Headplane is running">
+    ```bash
+    docker compose ps | grep headplane
+    # Should show "Up"
+    ```
+  </Step>
+
+  <Step title="Check logs">
+    ```bash
+    docker compose logs headplane --tail 50
+    ```
+  </Step>
+</Steps>
+
+### Cannot Login / Invalid API Key
+
+<Steps>
+  <Step title="Generate new API key">
+    ```bash
+    docker exec headscale headscale apikeys create --expiration 999d
+    ```
+  </Step>
+
+  <Step title="Update Headplane config">
+    Edit `headplane/config.yaml` and add the new key:
+    ```yaml
+    api_key: NEW_KEY_HERE
+    ```
+  </Step>
+
+  <Step title="Restart Headplane">
+    ```bash
+    docker compose restart headplane
+    ```
+  </Step>
+</Steps>
+
+### Headplane Not Loading / Blank Page
+
+```bash
+# Check Headscale is running
+curl http://localhost:8000/health
+# Should return: {"status":"pass"}
+
+# Verify API key works
+docker exec headscale headscale nodes list
+
+# Check cookie_secret is exactly 32 characters
+grep cookie_secret headplane/config.yaml
+
+# Restart both services
+docker compose restart headscale headplane
+```
+
+### Changes Not Appearing
+
+1. **Hard refresh browser**: Ctrl+Shift+R (or Cmd+Shift+R on Mac)
+2. **Clear browser cache**: Settings → Clear browsing data
+3. **Check service logs**: `docker compose logs headplane`
+
+## GUI vs Command Line
+
+<Tabs>
+  <Tab title="Headplane GUI">
+    **Best for**:
+    - Visual overview of network
+    - Quick device management
+    - Non-technical users
+    - One-off tasks
+    - Monitoring status
+    
+    **Advantages**:
+    - No terminal needed
+    - Visual feedback
+    - Easy navigation
+    - Real-time updates
+  </Tab>
+
+  <Tab title="Command Line">
+    **Best for**:
+    - Automation and scripts
+    - Batch operations
+    - CI/CD pipelines
+    - Advanced configuration
+    - Remote management
+    
+    **Advantages**:
+    - Scriptable
+    - Faster for bulk operations
+    - Better for automation
+    - SSH-friendly
+  </Tab>
+</Tabs>
+
+## Security Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Secure API Keys" icon="key">
+    - Use long expiration only for dev: `--expiration 999d`
+    - Production keys: `--expiration 90d`
+    - Rotate keys regularly
+    - Never commit keys to git
+  </Card>
+
+  <Card title="Network Access" icon="network-wired">
+    - Don't expose Headplane publicly
+    - Use VPN or Tailscale to access it
+    - Add authentication proxy if needed
+    - Monitor access logs
+  </Card>
+
+  <Card title="Cookie Security" icon="cookie">
+    - Use strong 32-character cookie_secret
+    - Change default secret
+    - Use random string generator:
+    ```bash
+    openssl rand -base64 32
+    ```
+  </Card>
+
+  <Card title="Regular Audits" icon="clipboard-check">
+    - Review connected nodes weekly
+    - Check active API keys
+    - Audit user access
+    - Remove unused keys and nodes
+  </Card>
+</CardGroup>
+
+## Tips and Tricks
+
+### Keyboard Shortcuts
+
+- **Search nodes**: Type in search box (usually `/` key)
+- **Refresh data**: F5 or refresh button
+- **Navigate**: Use browser back/forward
+
+### Bulk Operations
+
+For bulk operations, use command line:
+
+```bash
+# Delete multiple nodes
+for id in 1 2 3 4 5; do
+  docker exec headscale headscale nodes delete --identifier $id
+done
+
+# Create multiple users
+for user in alice bob charlie; do
+  docker exec headscale headscale users create $user
+done
+```
+
+### Export Data
+
+```bash
+# Export node list
+docker exec headscale headscale nodes list > nodes.txt
+
+# Export users
+docker exec headscale headscale users list > users.txt
+
+# Export routes
+docker exec headscale headscale routes list > routes.txt
+```
+
+## Next Steps
+
+- [Connect devices to your network](/guides/connecting-devices)
+- [Configure subnet routes](/guides/routes)
+- [Set up MagicDNS](/guides/dns-magicdns)
+- [Manage users and nodes](/guides/user-management)

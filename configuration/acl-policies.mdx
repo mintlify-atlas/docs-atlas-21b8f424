@@ -1,0 +1,570 @@
+---
+title: ACL Policies
+description: Access control list configuration for network segmentation and security
+icon: shield-check
+---
+
+Access Control Lists (ACLs) define which devices can communicate with each other in your Headscale network. This guide covers policy structure, tag-based access control, and best practices.
+
+## Policy Storage Modes
+
+Headscale supports two policy storage modes:
+
+<CardGroup cols={2}>
+  <Card title="Database Mode" icon="database">
+    Editable via API and Headplane GUI. Recommended for production.
+  </Card>
+  <Card title="File Mode" icon="file">
+    Read-only policy from JSON file. Legacy mode.
+  </Card>
+</CardGroup>
+
+### Configuration
+
+```yaml config/config.yaml
+policy:
+  mode: database  # or "file"
+  path: /etc/headscale/policy.json
+```
+
+<Tip>Use `database` mode to manage policies through the Headplane web interface.</Tip>
+
+## Policy File Structure
+
+The policy file (`config/policy.json`) uses JSON format:
+
+```json
+{
+  "groups": {},
+  "tagOwners": {},
+  "acls": [],
+  "ssh": [],
+  "autoApprovers": {}
+}
+```
+
+## Groups
+
+Groups define collections of users for easy access control:
+
+```json
+{
+  "groups": {
+    "group:admins": []
+  }
+}
+```
+
+<ParamField path="groups" type="object">
+  Map of group names to arrays of users.
+  
+  ```json
+  {
+    "groups": {
+      "group:admins": ["user1@example.com", "user2@example.com"],
+      "group:developers": ["dev1@example.com"],
+      "group:guests": []
+    }
+  }
+  ```
+</ParamField>
+
+<Info>Groups allow you to manage permissions for multiple users at once.</Info>
+
+## Tag Owners
+
+Tags are labels assigned to nodes for organizing and controlling access. Tag owners define who can assign tags to devices.
+
+```json
+{
+  "tagOwners": {
+    "tag:personal": ["group:admins"],
+    "tag:servers": ["group:admins"],
+    "tag:services": ["group:admins"],
+    "tag:private": ["group:admins"],
+    "tag:semiprivate": ["group:admins"],
+    "tag:guests": ["group:admins"],
+    "tag:remote": ["group:admins"]
+  }
+}
+```
+
+### Tag Organization Strategy
+
+Organize nodes by function, not by individual device:
+
+<CardGroup cols={2}>
+  <Card title="tag:personal" icon="user">
+    Personal devices (laptops, phones)
+  </Card>
+  <Card title="tag:servers" icon="server">
+    Infrastructure servers
+  </Card>
+  <Card title="tag:services" icon="cloud">
+    Service endpoints
+  </Card>
+  <Card title="tag:private" icon="lock">
+    Fully private resources
+  </Card>
+  <Card title="tag:semiprivate" icon="unlock">
+    Semi-public services
+  </Card>
+  <Card title="tag:guests" icon="user-group">
+    Guest devices
+  </Card>
+  <Card title="tag:remote" icon="globe">
+    Remote access nodes
+  </Card>
+</CardGroup>
+
+## Access Control Rules
+
+ACL rules define which sources can access which destinations:
+
+```json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:personal"],
+      "dst": [
+        "tag:private:*",
+        "tag:semiprivate:*",
+        "tag:servers:22,80,443",
+        "tag:services:*"
+      ],
+      "comment": "Personal devices have full access to private services"
+    }
+  ]
+}
+```
+
+### ACL Rule Structure
+
+<ParamField path="action" type="string" required>
+  Action to take for matching traffic.
+  
+  **Value**: `accept` (currently only option)
+</ParamField>
+
+<ParamField path="src" type="array" required>
+  Source devices or groups that this rule applies to.
+  
+  **Examples**:
+  - `["tag:personal"]` - Devices tagged as personal
+  - `["group:admins"]` - All admin users
+  - `["user@example.com"]` - Specific user
+</ParamField>
+
+<ParamField path="dst" type="array" required>
+  Destination devices and ports.
+  
+  **Formats**:
+  - `"tag:servers:*"` - All ports on servers
+  - `"tag:servers:22,80,443"` - Specific ports
+  - `"tag:servers:22"` - Single port
+  - `"100.64.0.50:8080"` - Specific IP and port
+</ParamField>
+
+<ParamField path="comment" type="string">
+  Human-readable description of the rule's purpose.
+</ParamField>
+
+## Example ACL Policies
+
+### Personal Devices Access
+
+```json
+{
+  "action": "accept",
+  "src": ["tag:personal"],
+  "dst": [
+    "tag:private:*",
+    "tag:semiprivate:*",
+    "tag:servers:22,80,443",
+    "tag:services:*"
+  ],
+  "comment": "Personal devices have full access to private services and limited server access"
+}
+```
+
+### Server-to-Server Communication
+
+```json
+{
+  "action": "accept",
+  "src": ["tag:servers"],
+  "dst": [
+    "tag:servers:*",
+    "tag:services:*"
+  ],
+  "comment": "Servers can communicate with each other and services"
+}
+```
+
+### Guest Access (Restricted)
+
+```json
+{
+  "action": "accept",
+  "src": ["tag:guests"],
+  "dst": [
+    "tag:semiprivate:80,443,8080"
+  ],
+  "comment": "Guests can only access semi-private services on specific ports"
+}
+```
+
+### Remote Backup Nodes
+
+```json
+{
+  "action": "accept",
+  "src": ["tag:remote"],
+  "dst": [
+    "tag:servers:22",
+    "tag:services:*"
+  ],
+  "comment": "Remote backup nodes need SSH to servers and service access"
+}
+```
+
+### Admin Full Access
+
+```json
+{
+  "action": "accept",
+  "src": ["group:admins"],
+  "dst": ["*:*"],
+  "comment": "Admins have full access to everything"
+}
+```
+
+## SSH Access Control
+
+Define SSH access rules separately from general network ACLs:
+
+```json
+{
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["tag:personal", "group:admins"],
+      "dst": ["tag:servers"],
+      "users": ["root", "autogroup:nonroot"]
+    }
+  ]
+}
+```
+
+<ParamField path="ssh" type="array">
+  SSH access rules with user specifications.
+</ParamField>
+
+<ParamField path="users" type="array">
+  Allowed SSH users on destination.
+  
+  **Special values**:
+  - `"root"` - Root access
+  - `"autogroup:nonroot"` - All non-root users
+  - `"specific-user"` - Named user account
+</ParamField>
+
+## Auto Approvers
+
+Automatically approve subnet routes and exit nodes:
+
+```json
+{
+  "autoApprovers": {
+    "routes": {
+      "192.168.0.0/16": ["tag:servers"],
+      "10.0.0.0/8": ["tag:servers"]
+    },
+    "exitNode": ["tag:servers"]
+  }
+}
+```
+
+<ParamField path="autoApprovers.routes" type="object">
+  Automatically approve subnet routes from specific tags.
+  
+  **Key**: CIDR subnet
+  
+  **Value**: Array of tags that can advertise this route
+</ParamField>
+
+<ParamField path="autoApprovers.exitNode" type="array">
+  Tags that are automatically approved as exit nodes.
+</ParamField>
+
+<Info>Auto-approval streamlines network setup by eliminating manual route approval.</Info>
+
+## Complete Policy Example
+
+```json config/policy.json
+{
+  "groups": {
+    "group:admins": []
+  },
+  "tagOwners": {
+    "tag:personal": ["group:admins"],
+    "tag:servers": ["group:admins"],
+    "tag:services": ["group:admins"],
+    "tag:private": ["group:admins"],
+    "tag:semiprivate": ["group:admins"],
+    "tag:guests": ["group:admins"],
+    "tag:remote": ["group:admins"]
+  },
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:personal"],
+      "dst": [
+        "tag:private:*",
+        "tag:semiprivate:*",
+        "tag:servers:22,80,443",
+        "tag:services:*"
+      ],
+      "comment": "Personal devices have full access to private services and limited server access"
+    },
+    {
+      "action": "accept",
+      "src": ["tag:servers"],
+      "dst": [
+        "tag:servers:*",
+        "tag:services:*"
+      ],
+      "comment": "Servers can communicate with each other and services"
+    },
+    {
+      "action": "accept",
+      "src": ["tag:guests"],
+      "dst": [
+        "tag:semiprivate:80,443,8080"
+      ],
+      "comment": "Guests can only access semi-private services on specific ports"
+    },
+    {
+      "action": "accept",
+      "src": ["tag:remote"],
+      "dst": [
+        "tag:servers:22",
+        "tag:services:*"
+      ],
+      "comment": "Remote backup nodes need SSH to servers and service access"
+    },
+    {
+      "action": "accept",
+      "src": ["group:admins"],
+      "dst": ["*:*"],
+      "comment": "Admins have full access to everything"
+    }
+  ],
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["tag:personal", "group:admins"],
+      "dst": ["tag:servers"],
+      "users": ["root", "autogroup:nonroot"]
+    }
+  ],
+  "autoApprovers": {
+    "routes": {
+      "192.168.0.0/16": ["tag:servers"],
+      "10.0.0.0/8": ["tag:servers"]
+    },
+    "exitNode": ["tag:servers"]
+  }
+}
+```
+
+## Policy Best Practices
+
+<Steps>
+  <Step title="Principle of Least Privilege">
+    Grant only the minimum access required:
+    ```json
+    // Good: Specific ports
+    "dst": ["tag:servers:22,80,443"]
+    
+    // Bad: All ports when not needed
+    "dst": ["tag:servers:*"]
+    ```
+  </Step>
+  
+  <Step title="Use Tags, Not Individual Devices">
+    Organize by function, not by device:
+    ```json
+    // Good
+    "src": ["tag:personal"]
+    
+    // Bad
+    "src": ["laptop-john", "phone-john", "tablet-john"]
+    ```
+  </Step>
+  
+  <Step title="Document Rules with Comments">
+    Always include meaningful comments:
+    ```json
+    {
+      "action": "accept",
+      "src": ["tag:guests"],
+      "dst": ["tag:semiprivate:80,443"],
+      "comment": "Guests can access public web services only"
+    }
+    ```
+  </Step>
+  
+  <Step title="Create Visual Network Diagrams">
+    Before implementing ACLs, diagram your desired connectivity:
+    ```
+    [Personal Devices] → [Private Services] ✓
+    [Personal Devices] → [Servers:SSH] ✓
+    [Guests] → [Private Services] ✗
+    [Guests] → [Public Services] ✓
+    ```
+  </Step>
+</Steps>
+
+## Assigning Tags to Devices
+
+### During Pre-Auth Key Creation
+
+```bash
+docker exec headscale headscale preauthkeys create \
+  --user default \
+  --tags tag:personal \
+  --expiration 24h
+```
+
+### After Device Registration
+
+```bash
+# List nodes
+docker exec headscale headscale nodes list
+
+# Tag a node
+docker exec headscale headscale nodes tag <node-id> tag:servers
+```
+
+## Testing ACL Policies
+
+### Validate Policy Syntax
+
+```bash
+docker exec headscale headscale policy validate /etc/headscale/policy.json
+```
+
+### Apply Policy Changes
+
+With database mode:
+
+1. Edit policy in Headplane GUI, or
+2. Restart Headscale to reload from file:
+   ```bash
+   docker compose restart headscale
+   ```
+
+### Test Connectivity
+
+From a device, test access:
+
+```bash
+# Test SSH access
+ssh user@server.headscale.net
+
+# Test HTTP access
+curl http://service.headscale.net
+
+# Test specific port
+telnet server.headscale.net 80
+```
+
+## Security Considerations
+
+<Warning>
+  **DNS Privacy**: Users with DNS access can see all internal hostnames. Consider using IP-based access for guests:
+  
+  ```json
+  {
+    "src": ["tag:guests"],
+    "dst": ["100.64.0.50:80", "100.64.0.50:443"],
+    "comment": "Direct IP access, not DNS"
+  }
+  ```
+</Warning>
+
+### Audit Checklist
+
+<Check>
+  ACLs follow least privilege principle
+</Check>
+<Check>
+  Guest access is restricted to public services only
+</Check>
+<Check>
+  Admin access is limited to trusted users
+</Check>
+<Check>
+  SSH access is explicitly controlled
+</Check>
+<Check>
+  Routes are explicitly approved (or auto-approved from trusted tags)
+</Check>
+<Check>
+  All rules have descriptive comments
+</Check>
+<Check>
+  Policy is version controlled
+</Check>
+
+## Troubleshooting
+
+### Connection Blocked
+
+**Symptoms**: Device cannot reach another device
+
+**Debug steps**:
+
+1. Verify both devices are online:
+   ```bash
+   docker exec headscale headscale nodes list
+   ```
+
+2. Check device tags:
+   ```bash
+   docker exec headscale headscale nodes list | grep node-name
+   ```
+
+3. Review ACL rules for matching source and destination
+
+4. Test with admin device (should have full access)
+
+### Policy Not Loading
+
+**Symptoms**: Changes don't take effect
+
+**Solutions**:
+
+```bash
+# Validate policy syntax
+docker exec headscale headscale policy validate /etc/headscale/policy.json
+
+# Check Headscale logs
+docker compose logs headscale | grep -i policy
+
+# Restart Headscale
+docker compose restart headscale
+```
+
+## Additional Resources
+
+<CardGroup cols={2}>
+  <Card title="Headscale ACL Documentation" icon="book" href="https://headscale.net/ref/acls/">
+    Official ACL reference
+  </Card>
+  <Card title="Security best practices" icon="shield" href="/operations/security">
+    Security and operational best practices
+  </Card>
+</CardGroup>

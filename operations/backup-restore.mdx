@@ -1,0 +1,469 @@
+---
+title: Backup and Restore
+description: Comprehensive backup and restore procedures for your Headscale deployment
+icon: database
+---
+
+## Overview
+
+Regular backups are essential for protecting your Headscale deployment. This guide covers both SQLite and PostgreSQL backup strategies, automated scheduling, and disaster recovery procedures.
+
+## Backup Components
+
+A complete backup includes:
+
+- **Database**: PostgreSQL or SQLite database containing all Headscale state
+- **Configuration files**: `config/` directory with config.yaml and policy.json
+- **Environment variables**: `.env` file with credentials and settings
+- **Headscale data**: `data/` directory with keys and state files
+- **Headplane configuration**: `headplane/config.yaml`
+
+<Warning>
+Never commit backup files, `.env`, or the `data/` directory to version control. These contain sensitive credentials and private keys.
+</Warning>
+
+## SQLite Backup
+
+### Manual Backup
+
+For deployments using SQLite (default configuration):
+
+```bash
+# Stop Headscale to ensure consistent backup
+docker compose stop headscale
+
+# Create compressed backup with timestamp
+tar -czf headscale-backup-$(date +%Y%m%d).tar.gz config/ data/ headplane/
+
+# Restart Headscale
+docker compose start headscale
+```
+
+<Info>
+Stopping Headscale ensures database consistency. The brief downtime (10-30 seconds) prevents write conflicts during backup.
+</Info>
+
+### Automated SQLite Backup
+
+Create a cron job for daily backups:
+
+```bash cron
+# Daily backup at 2 AM
+0 2 * * * cd /path/to/headscale && docker compose stop headscale && tar -czf backups/backup-$(date +\%Y\%m\%d).tar.gz config/ data/ headplane/ && docker compose start headscale
+
+# Weekly backup retention (keep last 4 weeks)
+0 3 * * 0 find /path/to/headscale/backups -name "*.tar.gz" -mtime +28 -delete
+```
+
+## PostgreSQL Backup
+
+### Manual PostgreSQL Backup
+
+For production deployments using PostgreSQL:
+
+```bash
+# Create backup directory
+mkdir -p ./backups
+
+# Backup PostgreSQL database
+docker exec headscale-db pg_dump -U headscale headscale > "./backups/database_$(date +%Y%m%d_%H%M%S).sql"
+
+# Backup configuration files
+tar -czf "./backups/config_$(date +%Y%m%d_%H%M%S).tar.gz" config/ .env
+
+# Backup Headscale data directory
+tar -czf "./backups/data_$(date +%Y%m%d_%H%M%S).tar.gz" data/
+```
+
+### Using the Backup Script
+
+The included backup script automates the entire process:
+
+```bash
+# Run the automated backup script
+./scripts/backup.sh
+```
+
+The script performs:
+1. PostgreSQL database dump
+2. Configuration file backup
+3. Headscale data backup
+4. Automatic cleanup of backups older than 7 days
+
+<CodeGroup>
+
+```bash Output
+Starting backup...
+Backing up PostgreSQL database...
+Database backed up to: ./backups/database_20260304_143022.sql
+Backing up configuration files...
+Configuration backed up to: ./backups/config_20260304_143022.tar.gz
+Backing up Headscale data...
+Data backed up to: ./backups/data_20260304_143022.tar.gz
+
+Backup completed successfully!
+Backup location: ./backups
+
+Cleaning up old backups...
+Old backups cleaned up
+```
+
+</CodeGroup>
+
+### Automated PostgreSQL Backup
+
+```bash cron
+# Daily PostgreSQL backup at 2 AM
+0 2 * * * cd /path/to/headscale && ./scripts/backup.sh >> /var/log/headscale-backup.log 2>&1
+```
+
+## Restore Procedures
+
+### SQLite Restore
+
+```bash
+# Stop all services
+docker compose down
+
+# Restore from backup archive
+tar -xzf headscale-backup-YYYYMMDD.tar.gz
+
+# Verify restored files
+ls -lh config/ data/
+
+# Restart services
+docker compose up -d
+
+# Verify health
+curl http://localhost:8000/health
+```
+
+### PostgreSQL Restore
+
+```bash
+# Stop Headscale service
+docker compose stop headscale
+
+# Restore database
+cat ./backups/database_TIMESTAMP.sql | docker exec -i headscale-db psql -U headscale
+
+# Restore configuration
+tar -xzf ./backups/config_TIMESTAMP.tar.gz
+
+# Restore data directory
+tar -xzf ./backups/data_TIMESTAMP.tar.gz
+
+# Restart all services
+docker compose up -d
+
+# Verify restoration
+docker exec headscale headscale nodes list
+```
+
+<Warning>
+Always verify database credentials match between `.env` and `config/config.yaml` after restoration:
+- `POSTGRES_PASSWORD` in `.env`
+- `database.postgres.pass` in `config/config.yaml`
+</Warning>
+
+## Backup Storage Strategies
+
+### Local Backup Retention
+
+Implement a rotation policy:
+
+```bash
+# Keep daily backups for 7 days
+find ./backups -name "*.sql" -mtime +7 -delete
+find ./backups -name "*.tar.gz" -mtime +7 -delete
+
+# Keep weekly backups for 4 weeks
+find ./backups/weekly -name "*.tar.gz" -mtime +28 -delete
+
+# Keep monthly backups for 1 year
+find ./backups/monthly -name "*.tar.gz" -mtime +365 -delete
+```
+
+### Remote Backup Storage
+
+Sync backups to remote storage for disaster recovery:
+
+<CodeGroup>
+
+```bash S3
+# Upload to Amazon S3
+aws s3 sync ./backups s3://your-bucket/headscale-backups/ \
+  --exclude "*" \
+  --include "*.sql" \
+  --include "*.tar.gz" \
+  --storage-class STANDARD_IA
+```
+
+```bash rsync
+# Sync to remote server via rsync
+rsync -avz --delete \
+  ./backups/ \
+  user@backup-server:/backup/headscale/
+```
+
+```bash rclone
+# Upload via rclone (supports multiple cloud providers)
+rclone sync ./backups remote:headscale-backups \
+  --include "*.{sql,tar.gz}"
+```
+
+</CodeGroup>
+
+### Encrypted Backups
+
+For sensitive environments, encrypt backups before storage:
+
+```bash
+# Encrypt backup with GPG
+tar -czf - config/ data/ | gpg --symmetric --cipher-algo AES256 > backup-$(date +%Y%m%d).tar.gz.gpg
+
+# Decrypt and restore
+gpg --decrypt backup-YYYYMMDD.tar.gz.gpg | tar -xz
+```
+
+## Disaster Recovery
+
+### Full System Recovery
+
+Recover from complete system failure:
+
+1. **Install Prerequisites**
+   ```bash
+   # Install Docker and Docker Compose
+   curl -fsSL https://get.docker.com | sh
+   ```
+
+2. **Clone Repository**
+   ```bash
+   git clone https://github.com/your-org/headscale-docker.git
+   cd headscale-docker
+   ```
+
+3. **Restore Backups**
+   ```bash
+   # Extract configuration and data
+   tar -xzf backup-YYYYMMDD.tar.gz
+   
+   # Or restore from remote storage
+   aws s3 sync s3://your-bucket/headscale-backups/latest ./
+   ```
+
+4. **Verify Configuration**
+   ```bash
+   # Check database credentials
+   grep POSTGRES_PASSWORD .env
+   grep "pass:" config/config.yaml
+   
+   # Update server URL if changed
+   grep server_url config/config.yaml
+   ```
+
+5. **Start Services**
+   ```bash
+   docker compose up -d
+   
+   # Watch logs for errors
+   docker compose logs -f
+   ```
+
+6. **Verify Restoration**
+   ```bash
+   # Check health
+   curl http://localhost:8000/health
+   
+   # Verify nodes
+   docker exec headscale headscale nodes list
+   
+   # Verify users
+   docker exec headscale headscale users list
+   ```
+
+### Partial Recovery
+
+Recover specific components:
+
+<Accordion title="Database Only">
+```bash
+# Stop Headscale
+docker compose stop headscale
+
+# Restore database
+cat backup.sql | docker exec -i headscale-db psql -U headscale
+
+# Restart
+docker compose start headscale
+```
+</Accordion>
+
+<Accordion title="Configuration Only">
+```bash
+# Extract configuration
+tar -xzf config_backup.tar.gz config/
+
+# Restart to apply changes
+docker compose restart headscale
+```
+</Accordion>
+
+<Accordion title="Private Keys Only">
+```bash
+# Extract keys from data backup
+tar -xzf data_backup.tar.gz data/private.key data/noise_private.key
+
+# Restart Headscale
+docker compose restart headscale
+```
+</Accordion>
+
+## Migration Between Hosts
+
+Move your Headscale deployment to a new server:
+
+1. **On Source Server**
+   ```bash
+   # Create complete backup
+   docker compose stop headscale
+   tar -czf headscale-migration.tar.gz config/ data/ .env headplane/
+   docker compose start headscale
+   
+   # Transfer to new server
+   scp headscale-migration.tar.gz user@new-server:/tmp/
+   ```
+
+2. **On Target Server**
+   ```bash
+   # Extract backup
+   tar -xzf /tmp/headscale-migration.tar.gz
+   
+   # Update server URL if changed
+   nano config/config.yaml  # Update server_url
+   
+   # Start services
+   docker compose up -d
+   ```
+
+3. **Update DNS**
+   - Point domain to new server IP
+   - Wait for DNS propagation
+   - Verify clients reconnect automatically
+
+<Info>
+Clients will automatically reconnect to the new server once DNS propagates. No client-side configuration changes are needed.
+</Info>
+
+## Testing Backups
+
+Regularly verify backup integrity:
+
+```bash
+# Create test environment
+mkdir -p /tmp/headscale-test
+cd /tmp/headscale-test
+
+# Extract backup
+tar -xzf /path/to/backup.tar.gz
+
+# Verify files exist
+test -f config/config.yaml && echo "Config OK"
+test -f data/db.sqlite && echo "Database OK"
+test -f .env && echo "Environment OK"
+
+# Test database integrity (SQLite)
+sqlite3 data/db.sqlite "PRAGMA integrity_check;"
+
+# Test PostgreSQL dump
+grep -q "PostgreSQL database dump complete" backup.sql && echo "SQL dump OK"
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+
+<Card title="Backup Frequency" icon="clock">
+- Daily automated backups for production
+- Pre-update manual backups
+- Before major configuration changes
+</Card>
+
+<Card title="Storage Security" icon="lock">
+- Encrypt backups containing sensitive data
+- Store in multiple geographic locations
+- Restrict access with proper permissions
+</Card>
+
+<Card title="Retention Policy" icon="calendar">
+- Keep 7 daily backups
+- Keep 4 weekly backups
+- Keep 12 monthly backups
+</Card>
+
+<Card title="Validation" icon="check">
+- Test restores quarterly
+- Verify backup integrity automatically
+- Document recovery procedures
+</Card>
+
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+
+<Accordion title="Backup fails with permission denied">
+```bash
+# Fix file permissions
+sudo chown -R $USER:$USER config/ data/ backups/
+
+# Verify Docker socket access
+ls -l /var/run/docker.sock
+```
+</Accordion>
+
+<Accordion title="Database restore fails">
+```bash
+# Check PostgreSQL connection
+docker exec -it headscale-db psql -U headscale -d headscale
+
+# Verify credentials match
+grep POSTGRES_PASSWORD .env
+grep "pass:" config/config.yaml
+
+# Clear database before restore
+docker exec -i headscale-db psql -U headscale -c "DROP DATABASE headscale;"
+docker exec -i headscale-db psql -U headscale -c "CREATE DATABASE headscale;"
+```
+</Accordion>
+
+<Accordion title="Restored deployment won't start">
+```bash
+# Check logs for errors
+docker compose logs headscale
+
+# Verify server_url matches deployment
+grep server_url config/config.yaml
+
+# Check file ownership
+ls -la data/
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Related Resources
+
+<CardGroup cols={2}>
+
+<Card title="Security" icon="shield" href="/operations/security">
+Learn about securing your backups and credentials
+</Card>
+
+<Card title="Monitoring" icon="chart-line" href="/operations/monitoring">
+Set up backup monitoring and alerting
+</Card>
+
+</CardGroup>

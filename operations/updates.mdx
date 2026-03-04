@@ -1,0 +1,697 @@
+---
+title: Updates and Maintenance
+description: Keep your Headscale deployment updated and properly maintained
+icon: arrow-rotate-right
+---
+
+## Overview
+
+Regular updates ensure your Headscale deployment remains secure, stable, and feature-rich. This guide covers version management, update procedures, rollback strategies, and ongoing maintenance.
+
+<Info>
+Headscale uses semantic versioning (vX.Y.Z). This stack pins to specific versions to prevent unexpected breaking changes during automatic updates.
+</Info>
+
+## Version Management
+
+### Current Versions
+
+From `docker-compose.yml`:
+
+```yaml
+services:
+  headscale:
+    image: headscale/headscale:v0.27.0  # Pinned version
+  
+  postgres:
+    image: postgres:18-alpine
+  
+  nginx:
+    image: nginx:alpine
+  
+  headplane:
+    image: ghcr.io/tale/headplane:latest
+```
+
+### Why Pin Versions?
+
+<CardGroup cols={2}>
+
+<Card title="DO: Pin Versions" icon="check" color="#22c55e">
+```yaml
+image: headscale/headscale:v0.27.0
+```
+Predictable updates, test before deploying, avoid breaking changes
+</Card>
+
+<Card title="DON'T: Use Latest" icon="xmark" color="#ef4444">
+```yaml
+image: headscale/headscale:latest
+```
+Unpredictable updates, potential breaking changes, difficult rollback
+</Card>
+
+</CardGroup>
+
+## Checking for Updates
+
+### Headscale Updates
+
+```bash
+# Check current version
+docker exec headscale headscale version
+
+# Check for new releases
+curl -s https://api.github.com/repos/juanfont/headscale/releases/latest | \
+  grep '"tag_name"' | \
+  cut -d'"' -f4
+
+# Compare versions
+CURRENT=$(docker exec headscale headscale version | grep -o 'v[0-9]\+\.[0-9]\+\.[0-9]\+')
+LATEST=$(curl -s https://api.github.com/repos/juanfont/headscale/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+echo "Current: $CURRENT"
+echo "Latest: $LATEST"
+```
+
+### Check All Services
+
+```bash
+# View current images
+docker compose images
+
+# Check for updates (doesn't download)
+docker compose pull --dry-run
+
+# Pull new images
+docker compose pull
+```
+
+<CodeGroup>
+
+```bash Output: Updates Available
+headscale: Pulling from headscale/headscale
+digest: sha256:abc123... (new)
+Status: Downloaded newer image for headscale/headscale:v0.27.0
+```
+
+```bash Output: Up to Date
+headscale: Pulling from headscale/headscale
+digest: sha256:abc123...
+Status: Image is up to date
+```
+
+</CodeGroup>
+
+## Update Procedures
+
+### Pre-Update Checklist
+
+<Steps>
+
+<Step title="Backup Everything">
+```bash
+# Run backup script
+./scripts/backup.sh
+
+# Or manual backup
+tar -czf pre-update-backup-$(date +%Y%m%d).tar.gz \
+  config/ data/ .env headplane/
+```
+</Step>
+
+<Step title="Check Changelog">
+```bash
+# View release notes
+open https://github.com/juanfont/headscale/releases
+
+# Look for:
+# - Breaking changes
+# - Database migrations
+# - Configuration changes
+# - Deprecated features
+```
+</Step>
+
+<Step title="Test in Staging">
+If possible, test the update in a staging environment first:
+```bash
+# Clone production config to staging
+cp -r /production/headscale /staging/headscale-test
+cd /staging/headscale-test
+
+# Update version
+nano docker-compose.yml
+
+# Test update
+docker compose pull
+docker compose up -d
+```
+</Step>
+
+<Step title="Schedule Maintenance Window">
+Notify users of brief downtime (typically 2-5 minutes):
+```bash
+# Example notification
+echo "Headscale maintenance scheduled for $(date -d '+1 hour' '+%Y-%m-%d %H:%M')"
+```
+</Step>
+
+</Steps>
+
+### Standard Update Process
+
+<Tabs>
+  <Tab title="Minor/Patch Updates">
+    For updates within the same major version (e.g., v0.27.0 → v0.27.1):
+
+    ```bash
+    # 1. Backup
+    ./scripts/backup.sh
+
+    # 2. Update version in docker-compose.yml
+    nano docker-compose.yml
+    # Change: image: headscale/headscale:v0.27.1
+
+    # 3. Pull new image
+    docker compose pull headscale
+
+    # 4. Recreate container
+    docker compose up -d headscale
+
+    # 5. Verify
+    docker exec headscale headscale version
+    curl http://localhost:8000/health
+
+    # 6. Check logs
+    docker compose logs -f headscale
+    ```
+
+    Downtime: ~10-30 seconds
+  </Tab>
+  
+  <Tab title="Major Updates">
+    For major version updates (e.g., v0.27.0 → v1.0.0):
+
+    ```bash
+    # 1. READ CHANGELOG CAREFULLY
+    # Major updates often include breaking changes
+
+    # 2. Backup EVERYTHING
+    docker compose stop headscale
+    tar -czf major-update-backup-$(date +%Y%m%d).tar.gz \
+      config/ data/ .env headplane/
+    docker compose start headscale
+
+    # 3. Update configuration if needed
+    # Check for deprecated options
+    nano config/config.yaml
+
+    # 4. Update docker-compose.yml
+    nano docker-compose.yml
+
+    # 5. Pull and restart
+    docker compose pull
+    docker compose up -d
+
+    # 6. Monitor logs closely
+    docker compose logs -f headscale | tee update-$(date +%Y%m%d).log
+
+    # 7. Test functionality
+    docker exec headscale headscale nodes list
+    docker exec headscale headscale users list
+    
+    # 8. Test node connectivity
+    # From a connected node:
+    tailscale status
+    ping <another-node-ip>
+    ```
+
+    Downtime: 1-5 minutes
+  </Tab>
+  
+  <Tab title="All Services">
+    Update all services at once:
+
+    ```bash
+    # 1. Backup
+    ./scripts/backup.sh
+
+    # 2. Review changelogs for all services
+    # - Headscale
+    # - PostgreSQL
+    # - nginx
+    # - Headplane
+
+    # 3. Update versions in docker-compose.yml
+    nano docker-compose.yml
+
+    # 4. Pull all new images
+    docker compose pull
+
+    # 5. Recreate all containers
+    docker compose up -d
+
+    # 6. Watch logs
+    docker compose logs -f
+
+    # 7. Verify all services
+    docker compose ps
+    curl http://localhost:8000/health
+    curl http://localhost:3001/admin/
+    ```
+
+    Downtime: 2-5 minutes
+  </Tab>
+</Tabs>
+
+### Database Migrations
+
+Headscale automatically handles database migrations:
+
+```bash
+# Watch migration logs during update
+docker compose logs -f headscale | grep -i migration
+
+# Successful migration output:
+# INFO migration: running migration 001_initial
+# INFO migration: migration 001_initial completed
+```
+
+<Warning>
+Database migrations are irreversible. Always backup before updating, especially for major version changes.
+</Warning>
+
+## Rollback Procedures
+
+### Quick Rollback
+
+If the update causes issues:
+
+```bash
+# 1. Stop services immediately
+docker compose down
+
+# 2. Restore previous version
+nano docker-compose.yml
+# Change back to: image: headscale/headscale:v0.27.0
+
+# 3. Start with old version
+docker compose up -d
+
+# 4. Verify
+curl http://localhost:8000/health
+docker compose logs headscale
+```
+
+### Full Restoration
+
+If configuration or database changed:
+
+```bash
+# 1. Stop all services
+docker compose down
+
+# 2. Restore from backup
+tar -xzf pre-update-backup-YYYYMMDD.tar.gz
+
+# 3. Verify restored files
+ls -la config/ data/
+
+# 4. Start services
+docker compose up -d
+
+# 5. Verify restoration
+docker exec headscale headscale version
+docker exec headscale headscale nodes list
+```
+
+### PostgreSQL Rollback
+
+If database migration failed:
+
+```bash
+# 1. Stop Headscale
+docker compose stop headscale
+
+# 2. Restore database
+cat backups/database_TIMESTAMP.sql | \
+  docker exec -i headscale-db psql -U headscale
+
+# 3. Revert to previous Headscale version
+nano docker-compose.yml
+
+# 4. Restart
+docker compose up -d
+```
+
+## Update Strategies
+
+### Automatic Updates (Not Recommended)
+
+<Warning>
+Automatic updates can introduce breaking changes. Use only for non-production environments.
+</Warning>
+
+```yaml docker-compose.yml
+services:
+  headscale:
+    image: headscale/headscale:latest  # NOT RECOMMENDED for production
+```
+
+### Manual Updates (Recommended)
+
+```bash
+# Monthly update schedule
+# Check for updates
+curl -s https://api.github.com/repos/juanfont/headscale/releases/latest
+
+# Review changelog
+open https://github.com/juanfont/headscale/releases
+
+# Backup, update, test
+./scripts/backup.sh
+# Update docker-compose.yml
+docker compose pull && docker compose up -d
+```
+
+### Staged Rollout
+
+For large deployments:
+
+<Steps>
+
+<Step title="Test Environment">
+```bash
+# Deploy to test environment first
+cd /staging/headscale
+docker compose pull
+docker compose up -d
+
+# Run tests
+./scripts/run-tests.sh
+```
+</Step>
+
+<Step title="Canary Deployment">
+```bash
+# Update one production node
+cd /production/headscale-01
+docker compose pull
+docker compose up -d
+
+# Monitor for 24-48 hours
+watch -n 300 'docker compose logs --tail 50 headscale | grep -i error'
+```
+</Step>
+
+<Step title="Full Rollout">
+```bash
+# If canary successful, update all nodes
+for node in /production/headscale-*; do
+  cd $node
+  docker compose pull
+  docker compose up -d
+  sleep 60  # Stagger updates
+done
+```
+</Step>
+
+</Steps>
+
+## Maintenance Tasks
+
+### Regular Maintenance Schedule
+
+<Tabs>
+  <Tab title="Daily">
+    ```bash
+    # Automated via cron
+    # Check health
+    0 */6 * * * curl -sf http://localhost:8000/health || echo "Health check failed"
+    
+    # Backup
+    0 2 * * * cd /path/to/headscale && ./scripts/backup.sh
+    ```
+  </Tab>
+  
+  <Tab title="Weekly">
+    ```bash
+    # Check for updates
+    docker compose pull --dry-run
+    
+    # Review logs
+    docker compose logs --since 168h | grep -i error
+    
+    # Check disk usage
+    df -h
+    docker system df
+    
+    # Clean up old backups
+    find backups/ -name "*.sql" -mtime +7 -delete
+    ```
+  </Tab>
+  
+  <Tab title="Monthly">
+    ```bash
+    # Apply updates
+    ./scripts/backup.sh
+    docker compose pull
+    docker compose up -d
+    
+    # Database maintenance
+    docker exec headscale-db vacuumdb -U headscale -d headscale -z
+    
+    # Clean up expired keys
+    docker exec headscale headscale preauthkeys list
+    
+    # Review and update ACLs
+    nano config/policy.json
+    
+    # Check certificate expiration
+    openssl x509 -in certbot/conf/live/*/fullchain.pem -noout -dates
+    ```
+  </Tab>
+  
+  <Tab title="Quarterly">
+    ```bash
+    # Test backup restoration
+    mkdir -p /tmp/restore-test
+    cd /tmp/restore-test
+    tar -xzf /path/to/backup.tar.gz
+    docker compose up -d
+    # Verify and clean up
+    
+    # Security audit
+    docker compose exec headscale headscale apikeys list
+    docker compose exec headscale headscale nodes list
+    
+    # Review access logs
+    grep -E "401|403|500" logs/nginx/access.log
+    
+    # Update documentation
+    # - Network topology
+    # - ACL policies
+    # - Contact information
+    ```
+  </Tab>
+</Tabs>
+
+### Cleanup Operations
+
+```bash
+# Docker cleanup
+docker image prune -a     # Remove unused images
+docker volume prune       # Remove unused volumes
+docker system prune -a    # Full cleanup
+
+# Log cleanup
+find logs/ -name "*.log" -mtime +30 -delete
+: > logs/nginx/access.log  # Truncate large logs
+
+# Database cleanup
+docker exec headscale headscale nodes expire --all-offline
+
+# Expire old pre-auth keys
+docker exec headscale headscale preauthkeys expire --user myuser --key KEY
+```
+
+### Performance Optimization
+
+```bash
+# Optimize PostgreSQL
+docker exec headscale-db vacuumdb -U headscale -d headscale --analyze --verbose
+
+# Rebuild indexes
+docker exec headscale-db psql -U headscale -c "REINDEX DATABASE headscale;"
+
+# Check query performance
+docker exec headscale-db psql -U headscale -c \
+  "SELECT query, calls, mean_exec_time FROM pg_stat_statements ORDER BY mean_exec_time DESC LIMIT 10;"
+```
+
+## Monitoring Updates
+
+### Update Notifications
+
+Set up notifications for new releases:
+
+```bash monitor-updates.sh
+#!/bin/bash
+
+CURRENT="v0.27.0"
+LATEST=$(curl -s https://api.github.com/repos/juanfont/headscale/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+
+if [ "$CURRENT" != "$LATEST" ]; then
+    echo "New Headscale version available: $LATEST" | \
+      mail -s "Headscale Update Available" admin@example.com
+fi
+```
+
+```bash cron
+# Check daily at 9 AM
+0 9 * * * /path/to/monitor-updates.sh
+```
+
+### GitHub Watch
+
+Get notified of new releases:
+1. Visit https://github.com/juanfont/headscale
+2. Click "Watch" → "Custom" → "Releases"
+3. Enable email notifications
+
+## Troubleshooting Updates
+
+<AccordionGroup>
+
+<Accordion title="Update fails with migration error">
+```bash
+# Check migration logs
+docker compose logs headscale | grep migration
+
+# If migration failed, rollback
+docker compose down
+tar -xzf pre-update-backup.tar.gz
+docker compose up -d
+
+# Contact support with logs
+```
+</Accordion>
+
+<Accordion title="Nodes disconnect after update">
+```bash
+# Check server_url hasn't changed
+grep server_url config/config.yaml
+
+# Verify health
+curl http://localhost:8000/health
+
+# Force client reconnection
+# On each client:
+tailscale down && tailscale up
+```
+</Accordion>
+
+<Accordion title="Headplane stops working after update">
+```bash
+# Check API compatibility
+docker compose logs headplane | grep -i error
+
+# Update Headplane
+docker compose pull headplane
+docker compose up -d headplane
+
+# Regenerate API key if needed
+docker exec headscale headscale apikeys create --expiration 999d
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Best Practices
+
+<CardGroup cols={2}>
+
+<Card title="Always Backup" icon="database">
+Backup before every update, especially for major versions
+</Card>
+
+<Card title="Read Changelogs" icon="book">
+Review release notes for breaking changes and new features
+</Card>
+
+<Card title="Test First" icon="flask">
+Test updates in staging before production deployment
+</Card>
+
+<Card title="Pin Versions" icon="thumbtack">
+Use specific versions, not `latest` tag
+</Card>
+
+<Card title="Schedule Maintenance" icon="calendar">
+Notify users of planned downtime
+</Card>
+
+<Card title="Monitor After" icon="chart-line">
+Watch logs and metrics after updates
+</Card>
+
+<Card title="Document Changes" icon="pen">
+Keep changelog of updates and configuration changes
+</Card>
+
+<Card title="Keep Dependencies Updated" icon="arrows-rotate">
+Update PostgreSQL, nginx, and Headplane regularly
+</Card>
+
+</CardGroup>
+
+## Security Updates
+
+### Critical Security Patches
+
+For urgent security updates:
+
+```bash
+# 1. Review security advisory
+open https://github.com/juanfont/headscale/security/advisories
+
+# 2. Immediate backup
+./scripts/backup.sh
+
+# 3. Apply update immediately
+nano docker-compose.yml  # Update version
+docker compose pull
+docker compose up -d
+
+# 4. Verify patch applied
+docker exec headscale headscale version
+
+# 5. Monitor for issues
+docker compose logs -f headscale
+```
+
+<Warning>
+Security patches should be applied as soon as possible, even outside regular maintenance windows.
+</Warning>
+
+## Related Resources
+
+<CardGroup cols={2}>
+
+<Card title="Backup & Restore" icon="database" href="/operations/backup-restore">
+Backup procedures before updates
+</Card>
+
+<Card title="Monitoring" icon="chart-line" href="/operations/monitoring">
+Monitor health after updates
+</Card>
+
+<Card title="Troubleshooting" icon="wrench" href="/operations/troubleshooting">
+Resolve update issues
+</Card>
+
+<Card title="Security" icon="shield" href="/operations/security">
+Security best practices
+</Card>
+
+</CardGroup>

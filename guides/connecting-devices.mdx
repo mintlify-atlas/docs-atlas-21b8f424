@@ -1,0 +1,451 @@
+---
+title: Connecting Devices
+description: Connect your devices to the Headscale network across different platforms
+---
+
+This guide covers connecting devices to your Headscale server using Tailscale clients on various platforms.
+
+## Prerequisites
+
+Before connecting any device, you need:
+
+1. A running Headscale server
+2. A user created in Headscale
+3. A pre-auth key for authentication
+
+### Generate a Pre-Auth Key
+
+<Steps>
+  <Step title="Create a user (if you haven't already)">
+    ```bash
+    docker exec headscale headscale users create myuser
+    ```
+    
+    Or use the helper script:
+    ```bash
+    ./scripts/headscale.sh users create myuser
+    ```
+  </Step>
+
+  <Step title="Generate a pre-auth key">
+    <Tabs>
+      <Tab title="Docker Command">
+        ```bash
+        docker exec headscale headscale preauthkeys create --user myuser --reusable --expiration 24h
+        ```
+      </Tab>
+      <Tab title="Helper Script">
+        ```bash
+        ./scripts/headscale.sh keys create myuser --reusable --expiration 24h
+        ```
+      </Tab>
+      <Tab title="Headplane GUI">
+        1. Open http://localhost:3001/admin/
+        2. Go to **Pre-Auth Keys** section
+        3. Click **Create New Key**
+        4. Select user and configure expiration
+        5. Copy the generated key
+      </Tab>
+    </Tabs>
+    
+    <Note>
+      Save this key securely - you'll need it to connect each device. Use `--reusable` for connecting multiple devices with the same key.
+    </Note>
+  </Step>
+</Steps>
+
+## Linux
+
+### Automated Setup (Recommended)
+
+<Steps>
+  <Step title="Navigate to configuration directory">
+    ```bash
+    cd tailscale-configs/linux-systemd
+    ```
+  </Step>
+
+  <Step title="Run the setup script">
+    ```bash
+    sudo bash setup.sh
+    ```
+    
+    The script will prompt you for:
+    - Headscale server URL (e.g., `http://localhost:8000`)
+    - Pre-auth key
+    - Whether to accept routes from other nodes
+    - Whether to advertise as an exit node
+    - Routes to advertise (if any)
+  </Step>
+
+  <Step title="Verify connection">
+    ```bash
+    tailscale status
+    tailscale ip
+    ```
+  </Step>
+</Steps>
+
+### Manual Setup
+
+<Steps>
+  <Step title="Install Tailscale">
+    ```bash
+    curl -fsSL https://tailscale.com/install.sh | sh
+    ```
+  </Step>
+
+  <Step title="Connect to Headscale">
+    ```bash
+    sudo tailscale up --login-server http://localhost:8000 --authkey YOUR_KEY --accept-routes
+    ```
+  </Step>
+
+  <Step title="Check status">
+    ```bash
+    tailscale status
+    ```
+  </Step>
+</Steps>
+
+## macOS
+
+### Using GUI Application
+
+<Steps>
+  <Step title="Download and install Tailscale">
+    Download from [tailscale.com/download/mac](https://tailscale.com/download/mac) and install the DMG package.
+  </Step>
+
+  <Step title="Configure custom server">
+    1. Open Tailscale from menu bar
+    2. Click **Preferences**
+    3. Go to **Advanced** tab
+    4. Under "Login Server", enter: `http://localhost:8000`
+    5. Click **Save**
+  </Step>
+
+  <Step title="Connect with pre-auth key">
+    1. Click **Connect** in the main menu
+    2. Browser opens - paste your pre-auth key
+    3. Click **Authenticate**
+  </Step>
+</Steps>
+
+### Using Terminal
+
+```bash
+sudo /Applications/Tailscale.app/Contents/MacOS/Tailscale up \
+  --login-server=http://localhost:8000 \
+  --authkey=YOUR_PREAUTH_KEY \
+  --accept-routes
+```
+
+## Windows
+
+### Using GUI Application
+
+<Steps>
+  <Step title="Download and install Tailscale">
+    Download the MSI installer from [tailscale.com/download/windows](https://tailscale.com/download/windows) and install it.
+  </Step>
+
+  <Step title="Configure custom server">
+    1. Open Tailscale app from Start menu
+    2. Click **Settings** (gear icon)
+    3. Go to **Admin Console**
+    4. Click **Use a Custom Login Server**
+    5. Enter: `http://YOUR_SERVER_IP:8000`
+    6. Click **Connect**
+  </Step>
+
+  <Step title="Authenticate">
+    1. Browser window opens
+    2. Paste your pre-auth key
+    3. Click **Authenticate**
+  </Step>
+</Steps>
+
+### Using PowerShell (as Administrator)
+
+```powershell
+tailscale up --login-server http://localhost:8000 --authkey YOUR_KEY --accept-routes
+```
+
+## Mobile Devices
+
+### iOS
+
+<Steps>
+  <Step title="Install Tailscale">
+    Download **Tailscale** from the App Store.
+  </Step>
+
+  <Step title="Configure alternative server">
+    1. Open the app
+    2. Tap **Settings** (gear icon)
+    3. Scroll to **Use Alternative Coordination Server**
+    4. Toggle **ON**
+    5. Enter your server URL: `http://YOUR_SERVER_IP:8000`
+    6. Tap **Save**
+    
+    <Warning>
+      Use your computer's IP address or public domain, not `localhost` (which won't work from your phone).
+    </Warning>
+  </Step>
+
+  <Step title="Connect">
+    1. Go back and tap **Connect**
+    2. Browser opens
+    3. Paste your pre-auth key
+    4. Tap **Authenticate**
+  </Step>
+</Steps>
+
+### Android
+
+<Steps>
+  <Step title="Install Tailscale">
+    Download **Tailscale** from Google Play Store.
+  </Step>
+
+  <Step title="Configure server URL">
+    1. Open the app
+    2. Tap **⋮** (three dots menu)
+    3. Select **Settings**
+    4. Tap **Server URL**
+    5. Enter: `http://YOUR_SERVER_IP:8000`
+    6. Tap **OK**
+  </Step>
+
+  <Step title="Connect">
+    1. Go back and tap **Connect**
+    2. Browser opens
+    3. Paste pre-auth key
+    4. Tap **Authenticate**
+  </Step>
+</Steps>
+
+## Docker Containers
+
+### Sidecar Pattern
+
+Connect a Docker container to your Tailscale network using the sidecar pattern:
+
+```yaml docker-compose.yml
+services:
+  myapp:
+    image: myapp:latest
+    network_mode: "service:tailscale"
+    depends_on:
+      - tailscale
+
+  tailscale:
+    image: tailscale/tailscale:latest
+    hostname: myapp-container
+    environment:
+      - TS_AUTHKEY=YOUR_PREAUTH_KEY
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_LOGIN_SERVER=http://host.docker.internal:8000
+      - TS_ACCEPT_ROUTES=true
+    volumes:
+      - tailscale-data:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    restart: unless-stopped
+
+volumes:
+  tailscale-data:
+```
+
+<Steps>
+  <Step title="Create .env file with your key">
+    ```bash
+    echo "TS_AUTHKEY=your-preauth-key-here" > .env
+    ```
+  </Step>
+
+  <Step title="Start the stack">
+    ```bash
+    docker compose up -d
+    ```
+  </Step>
+
+  <Step title="Verify connection">
+    ```bash
+    docker exec myapp-tailscale tailscale status
+    ```
+  </Step>
+</Steps>
+
+## Verification
+
+After connecting any device, verify the connection:
+
+<CodeGroup>
+```bash Check Status
+tailscale status
+```
+
+```bash View IP Addresses
+tailscale ip
+```
+
+```bash Test Connectivity
+tailscale netcheck
+```
+
+```bash View Routes
+tailscale status --peers
+```
+</CodeGroup>
+
+### Verify in Headplane GUI
+
+1. Open http://localhost:3001/admin/
+2. Go to **Nodes** page
+3. Your device should appear in the list with:
+   - Hostname
+   - IP addresses
+   - Online status
+   - Last seen timestamp
+
+## Connection Options
+
+### Common Parameters
+
+| Parameter | Description | Example |
+|-----------|-------------|----------|
+| `--login-server` | Your Headscale server URL | `http://localhost:8000` |
+| `--authkey` | Pre-auth key from Headscale | `YOUR_PREAUTH_KEY` |
+| `--accept-routes` | Accept subnet routes from other nodes | (flag, no value) |
+| `--advertise-routes` | Share local networks | `192.168.1.0/24,10.0.0.0/24` |
+| `--advertise-exit-node` | Become an exit node | (flag, no value) |
+| `--hostname` | Custom hostname | `my-device` |
+| `--advertise-tags` | Apply ACL tags | `tag:personal,tag:servers` |
+| `--ssh` | Enable Tailscale SSH | (flag, no value) |
+
+### Example Configurations
+
+<Tabs>
+  <Tab title="Personal Laptop">
+    ```bash
+    sudo tailscale up \
+      --login-server=http://localhost:8000 \
+      --authkey=YOUR_KEY \
+      --accept-routes \
+      --hostname=my-laptop
+    ```
+    Accept routes from other nodes to access shared networks.
+  </Tab>
+
+  <Tab title="Server Node">
+    ```bash
+    sudo tailscale up \
+      --login-server=http://localhost:8000 \
+      --authkey=YOUR_KEY \
+      --advertise-routes=192.168.1.0/24 \
+      --advertise-tags=tag:servers
+    ```
+    Advertise local network and apply server tag for ACL rules.
+  </Tab>
+
+  <Tab title="Exit Node">
+    ```bash
+    sudo tailscale up \
+      --login-server=http://localhost:8000 \
+      --authkey=YOUR_KEY \
+      --advertise-exit-node \
+      --advertise-tags=tag:servers
+    ```
+    Route internet traffic through this node.
+  </Tab>
+</Tabs>
+
+## Troubleshooting
+
+### Unable to Connect
+
+<Steps>
+  <Step title="Verify Headscale is running">
+    ```bash
+    curl http://localhost:8000/health
+    # Should return: {"status":"pass"}
+    ```
+  </Step>
+
+  <Step title="Check pre-auth key validity">
+    ```bash
+    docker exec headscale headscale preauthkeys list --user myuser
+    ```
+    Ensure the key hasn't expired.
+  </Step>
+
+  <Step title="Check Tailscale logs">
+    <Tabs>
+      <Tab title="Linux">
+        ```bash
+        journalctl -u tailscaled -f
+        ```
+      </Tab>
+      <Tab title="macOS">
+        ```bash
+        tail -f /usr/local/var/log/tailscale-headscale.log
+        ```
+      </Tab>
+      <Tab title="Docker">
+        ```bash
+        docker logs myapp-tailscale
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+### Reset Connection
+
+If you need to reset and reconnect:
+
+```bash
+# Disconnect
+sudo tailscale down
+
+# Clear state (optional)
+sudo rm -rf /var/lib/tailscale/*
+
+# Reconnect with new key
+sudo tailscale up --login-server=http://localhost:8000 --authkey=NEW_KEY
+```
+
+### Mobile Connection Issues
+
+<Warning>
+  When connecting from mobile devices, you **must** use your server's actual IP address or domain name, not `localhost`.
+</Warning>
+
+Find your server's IP:
+```bash
+# Linux/macOS
+ip addr show | grep inet
+
+# Or get external IP
+curl ifconfig.me
+```
+
+## Security Best Practices
+
+- **Use short-lived keys**: Set expiration to 24h for testing, 1h for production
+- **Use single-use keys**: Remove `--reusable` when possible
+- **Apply ACL tags**: Organize devices with `--advertise-tags=tag:personal`
+- **Never commit auth keys**: Add `.env` files to `.gitignore`
+- **Use ephemeral nodes**: Add `--ephemeral` for temporary devices
+- **Rotate keys regularly**: Generate new keys and reconnect devices periodically
+
+## Next Steps
+
+- [Manage connected nodes](/guides/node-management)
+- [Configure subnet routes](/guides/routes)
+- [Set up MagicDNS](/guides/dns-magicdns)
+- [Use the web GUI](/guides/web-gui)

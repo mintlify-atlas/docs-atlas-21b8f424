@@ -1,0 +1,413 @@
+---
+title: Headscale Configuration
+description: Complete reference for Headscale server configuration settings
+icon: gear
+---
+
+The Headscale server is configured via `config/config.yaml`. This file controls all aspects of the control server including networking, database connections, DNS, and policy management.
+
+## Configuration File Location
+
+The configuration file is mounted at `/etc/headscale/config.yaml` inside the Headscale container.
+
+```yaml
+volumes:
+  - ./config:/etc/headscale
+  - ./data:/var/lib/headscale
+```
+
+## Server Configuration
+
+<ParamField path="server_url" type="string" required>
+  The public URL of your Headscale server. This URL is provided to clients when they connect.
+  
+  **Development**: `http://localhost:8000`
+  
+  **Production**: `https://your-domain.com`
+  
+  ```yaml
+  server_url: http://localhost:8000
+  ```
+</ParamField>
+
+<ParamField path="listen_addr" type="string" default="0.0.0.0:8080">
+  The address and port that Headscale listens on for HTTP connections.
+  
+  ```yaml
+  listen_addr: 0.0.0.0:8080
+  ```
+</ParamField>
+
+<ParamField path="metrics_listen_addr" type="string" default="0.0.0.0:9090">
+  The address and port for Prometheus metrics endpoint.
+  
+  ```yaml
+  metrics_listen_addr: 0.0.0.0:9090
+  ```
+  
+  Access metrics at `http://localhost:9090/metrics`
+</ParamField>
+
+## gRPC Configuration
+
+<ParamField path="grpc_listen_addr" type="string" default="0.0.0.0:50443">
+  The address and port for gRPC API connections.
+  
+  ```yaml
+  grpc_listen_addr: 0.0.0.0:50443
+  ```
+</ParamField>
+
+<ParamField path="grpc_allow_insecure" type="boolean" default={false}>
+  Whether to allow insecure gRPC connections. Should be `false` in production.
+  
+  ```yaml
+  grpc_allow_insecure: false
+  ```
+</ParamField>
+
+## Encryption Keys
+
+<ParamField path="private_key_path" type="string" required>
+  Path to the server's private key file. This is automatically generated on first startup.
+  
+  ```yaml
+  private_key_path: /var/lib/headscale/private.key
+  ```
+</ParamField>
+
+<ParamField path="noise.private_key_path" type="string" required>
+  Path to the Noise protocol private key for encrypted control plane communication.
+  
+  ```yaml
+  noise:
+    private_key_path: /var/lib/headscale/noise_private.key
+  ```
+</ParamField>
+
+## IP Address Allocation
+
+<ParamField path="prefixes.v4" type="string" default="100.64.0.0/10">
+  IPv4 CGNAT range for the Tailscale network.
+  
+  ```yaml
+  prefixes:
+    v4: 100.64.0.0/10
+  ```
+  
+  <Warning>Do not change this unless you have a specific reason. This is the standard Tailscale range.</Warning>
+</ParamField>
+
+<ParamField path="prefixes.v6" type="string" default="fd7a:115c:a1e0::/48">
+  IPv6 Unique Local Address (ULA) range for the network.
+  
+  ```yaml
+  prefixes:
+    v6: fd7a:115c:a1e0::/48
+  ```
+</ParamField>
+
+## DERP Configuration
+
+<Info>DERP (Designated Encrypted Relay for Packets) servers facilitate NAT traversal when direct connections aren't possible.</Info>
+
+<ParamField path="derp.server.enabled" type="boolean" default={false}>
+  Enable embedded DERP server in Headscale.
+  
+  ```yaml
+  derp:
+    server:
+      enabled: false
+  ```
+</ParamField>
+
+<ParamField path="derp.urls" type="array" default={["https://controlplane.tailscale.com/derpmap/default"]}>
+  List of DERP map URLs. By default, uses Tailscale's public DERP servers.
+  
+  ```yaml
+  derp:
+    urls:
+      - https://controlplane.tailscale.com/derpmap/default
+  ```
+</ParamField>
+
+<ParamField path="derp.auto_update_enabled" type="boolean" default={true}>
+  Automatically update DERP map from configured URLs.
+  
+  ```yaml
+  derp:
+    auto_update_enabled: true
+    update_frequency: 24h
+  ```
+</ParamField>
+
+## Database Configuration
+
+<ParamField path="database.type" type="string" required>
+  Database backend type. Use `postgres` for production deployments.
+  
+  **Options**: `sqlite`, `postgres`
+  
+  ```yaml
+  database:
+    type: postgres
+  ```
+</ParamField>
+
+<ParamField path="database.postgres.host" type="string" required>
+  PostgreSQL server hostname. Use the Docker service name for container deployments.
+  
+  ```yaml
+  database:
+    postgres:
+      host: postgres
+      port: 5432
+  ```
+</ParamField>
+
+<ParamField path="database.postgres.name" type="string" required>
+  Database name.
+  
+  ```yaml
+  database:
+    postgres:
+      name: headscale
+  ```
+</ParamField>
+
+<ParamField path="database.postgres.user" type="string" required>
+  Database user.
+  
+  ```yaml
+  database:
+    postgres:
+      user: headscale
+  ```
+</ParamField>
+
+<ParamField path="database.postgres.pass" type="string" required>
+  Database password.
+  
+  ```yaml
+  database:
+    postgres:
+      pass: changeme  # Must match POSTGRES_PASSWORD in .env
+  ```
+  
+  <Warning>This password must match `POSTGRES_PASSWORD` in your `.env` file.</Warning>
+</ParamField>
+
+<ParamField path="database.postgres.max_open_conns" type="integer" default={10}>
+  Maximum number of open connections to the database.
+  
+  ```yaml
+  database:
+    postgres:
+      max_open_conns: 10
+      max_idle_conns: 10
+      conn_max_idle_time_secs: 3600
+  ```
+</ParamField>
+
+## DNS Configuration
+
+<ParamField path="dns.magic_dns" type="boolean" default={true}>
+  Enable MagicDNS for automatic hostname resolution within the network.
+  
+  ```yaml
+  dns:
+    magic_dns: true
+  ```
+</ParamField>
+
+<ParamField path="dns.base_domain" type="string" default="headscale.net">
+  Base domain for MagicDNS hostnames. Nodes will be accessible at `<nodename>.headscale.net`.
+  
+  ```yaml
+  dns:
+    base_domain: headscale.net
+  ```
+</ParamField>
+
+<ParamField path="dns.nameservers.global" type="array" default={["1.1.1.1", "1.0.0.1"]}>
+  Global DNS nameservers for external domain resolution.
+  
+  ```yaml
+  dns:
+    nameservers:
+      global:
+        - 1.1.1.1
+        - 1.0.0.1
+  ```
+</ParamField>
+
+## Unix Socket
+
+<ParamField path="unix_socket" type="string" default="/var/run/headscale/headscale.sock">
+  Path to Unix socket for local CLI communication.
+  
+  ```yaml
+  unix_socket: /var/run/headscale/headscale.sock
+  unix_socket_permission: "0770"
+  ```
+</ParamField>
+
+## Logging
+
+<ParamField path="log.format" type="string" default="text">
+  Log output format.
+  
+  **Options**: `text`, `json`
+  
+  ```yaml
+  log:
+    format: text
+    level: info
+  ```
+</ParamField>
+
+<ParamField path="log.level" type="string" default="info">
+  Logging verbosity level.
+  
+  **Options**: `trace`, `debug`, `info`, `warn`, `error`
+  
+  ```yaml
+  log:
+    level: info
+  ```
+</ParamField>
+
+## Policy Configuration
+
+<ParamField path="policy.mode" type="string" default="database">
+  ACL policy storage mode.
+  
+  **Options**:
+  - `file`: Read-only policy from file
+  - `database`: Editable policy via API/GUI (recommended)
+  
+  ```yaml
+  policy:
+    mode: database
+    path: /etc/headscale/policy.json
+  ```
+  
+  <Tip>Use `database` mode to manage policies through Headplane GUI.</Tip>
+</ParamField>
+
+## Node Management
+
+<ParamField path="ephemeral_node_inactivity_timeout" type="duration" default="30m">
+  Time before inactive ephemeral nodes are automatically removed.
+  
+  ```yaml
+  ephemeral_node_inactivity_timeout: 30m
+  ```
+</ParamField>
+
+<ParamField path="node_update_check_interval" type="duration" default="10s">
+  Interval for checking node status updates.
+  
+  ```yaml
+  node_update_check_interval: 10s
+  ```
+</ParamField>
+
+## Miscellaneous
+
+<ParamField path="disable_check_updates" type="boolean" default={false}>
+  Disable automatic checking for Headscale updates.
+  
+  ```yaml
+  disable_check_updates: false
+  ```
+</ParamField>
+
+<ParamField path="randomize_client_port" type="boolean" default={false}>
+  Randomize client UDP port for better NAT traversal.
+  
+  ```yaml
+  randomize_client_port: false
+  ```
+</ParamField>
+
+## Complete Example
+
+```yaml config/config.yaml
+server_url: http://localhost:8000
+
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: 0.0.0.0:9090
+
+grpc_listen_addr: 0.0.0.0:50443
+grpc_allow_insecure: false
+
+private_key_path: /var/lib/headscale/private.key
+
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+
+prefixes:
+  v6: fd7a:115c:a1e0::/48
+  v4: 100.64.0.0/10
+
+derp:
+  server:
+    enabled: false
+  urls:
+    - https://controlplane.tailscale.com/derpmap/default
+  auto_update_enabled: true
+  update_frequency: 24h
+
+database:
+  type: postgres
+  postgres:
+    host: postgres
+    port: 5432
+    name: headscale
+    user: headscale
+    pass: changeme
+    max_open_conns: 10
+    max_idle_conns: 10
+    conn_max_idle_time_secs: 3600
+
+dns:
+  magic_dns: true
+  base_domain: headscale.net
+  nameservers:
+    global:
+      - 1.1.1.1
+      - 1.0.0.1
+
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+
+log:
+  format: text
+  level: info
+
+policy:
+  mode: database
+  path: /etc/headscale/policy.json
+
+ephemeral_node_inactivity_timeout: 30m
+node_update_check_interval: 10s
+disable_check_updates: false
+randomize_client_port: false
+```
+
+## Health Check
+
+Verify your configuration is valid:
+
+```bash
+docker exec headscale headscale health
+```
+
+## Restart After Changes
+
+Configuration changes require a restart:
+
+```bash
+docker compose restart headscale
+```

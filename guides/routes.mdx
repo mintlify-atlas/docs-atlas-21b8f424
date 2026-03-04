@@ -1,0 +1,535 @@
+---
+title: Routes and Exit Nodes
+description: Configure subnet routing and exit nodes to extend your Headscale network
+---
+
+Headscale supports subnet routing and exit nodes, allowing you to access devices not running Tailscale and route internet traffic through specific nodes.
+
+## Subnet Routing
+
+Subnet routing lets you access an entire network through a single Tailscale-connected node. For example, access your home network (192.168.1.0/24) from anywhere.
+
+### Setting Up a Subnet Router
+
+<Steps>
+  <Step title="Enable IP forwarding on the router node">
+    <Tabs>
+      <Tab title="Linux (Persistent)">
+        ```bash
+        echo 'net.ipv4.ip_forward = 1' | sudo tee -a /etc/sysctl.conf
+        echo 'net.ipv6.conf.all.forwarding = 1' | sudo tee -a /etc/sysctl.conf
+        sudo sysctl -p
+        ```
+      </Tab>
+      <Tab title="Linux (Temporary)">
+        ```bash
+        sudo sysctl -w net.ipv4.ip_forward=1
+        sudo sysctl -w net.ipv6.conf.all.forwarding=1
+        ```
+      </Tab>
+      <Tab title="macOS">
+        ```bash
+        sudo sysctl -w net.inet.ip.forwarding=1
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Advertise routes when connecting">
+    ```bash
+    sudo tailscale up \
+      --login-server http://localhost:8000 \
+      --advertise-routes=192.168.1.0/24,192.168.3.0/24 \
+      --authkey YOUR_PREAUTH_KEY
+    ```
+    
+    <Note>
+      You can advertise multiple subnets by separating them with commas.
+    </Note>
+  </Step>
+
+  <Step title="View advertised routes">
+    ```bash
+    docker exec headscale headscale routes list
+    ```
+    
+    Output:
+    ```
+    ID | Node          | Prefix           | Advertised | Enabled | Primary
+    1  | home-router   | 192.168.1.0/24  | true       | false   | -
+    2  | home-router   | 192.168.3.0/24  | true       | false   | -
+    ```
+  </Step>
+
+  <Step title="Enable the routes">
+    <Tabs>
+      <Tab title="Docker Command">
+        ```bash
+        docker exec headscale headscale routes enable --route-id 1
+        docker exec headscale headscale routes enable --route-id 2
+        ```
+      </Tab>
+      <Tab title="Helper Script">
+        ```bash
+        ./scripts/headscale.sh routes enable 1
+        ./scripts/headscale.sh routes enable 2
+        ```
+      </Tab>
+      <Tab title="Headplane GUI">
+        1. Open http://localhost:3001/admin/
+        2. Go to **Routes** page
+        3. Find the advertised routes
+        4. Click **Approve** for each route
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+### Configure Firewall (Linux)
+
+For the subnet router to work, configure the firewall:
+
+<Tabs>
+  <Tab title="iptables">
+    ```bash
+    # Allow forwarding on tailscale interface
+    sudo iptables -A FORWARD -i tailscale0 -j ACCEPT
+    sudo iptables -A FORWARD -o tailscale0 -j ACCEPT
+    
+    # Save rules (Ubuntu/Debian)
+    sudo netfilter-persistent save
+    ```
+  </Tab>
+  <Tab title="firewalld">
+    ```bash
+    # Add tailscale0 to trusted zone
+    sudo firewall-cmd --zone=trusted --add-interface=tailscale0 --permanent
+    sudo firewall-cmd --reload
+    ```
+  </Tab>
+  <Tab title="ufw">
+    ```bash
+    # Allow forwarding
+    sudo ufw route allow in on tailscale0
+    sudo ufw route allow out on tailscale0
+    ```
+  </Tab>
+</Tabs>
+
+### Using Subnet Routes
+
+On client devices, accept routes:
+
+```bash
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --accept-routes \
+  --authkey YOUR_KEY
+```
+
+Now you can access devices on the advertised networks:
+
+```bash
+# Ping device on subnet
+ping 192.168.1.100
+
+# SSH to device on subnet
+ssh user@192.168.1.50
+
+# Access web interface
+curl http://192.168.1.1
+```
+
+## Auto-Approval of Routes
+
+Automate route approval using ACL policies in `config/policy.json`:
+
+```json config/policy.json
+{
+  "tagOwners": {
+    "tag:servers": ["group:admins"]
+  },
+  "autoApprovers": {
+    "routes": {
+      "192.168.0.0/16": ["tag:servers"],
+      "10.0.0.0/8": ["tag:servers"]
+    }
+  }
+}
+```
+
+Create pre-auth keys with the tag:
+
+```bash
+docker exec headscale headscale preauthkeys create \
+  --user myuser \
+  --reusable \
+  --expiration 24h \
+  --tags tag:servers
+```
+
+Routes advertised by nodes with `tag:servers` will be automatically approved.
+
+## Exit Nodes
+
+Exit nodes route all your internet traffic through a specific node in your network.
+
+### Setting Up an Exit Node
+
+<Steps>
+  <Step title="Enable IP forwarding">
+    ```bash
+    sudo sysctl -w net.ipv4.ip_forward=1
+    sudo sysctl -w net.ipv6.conf.all.forwarding=1
+    ```
+  </Step>
+
+  <Step title="Configure NAT (Network Address Translation)">
+    <Tabs>
+      <Tab title="iptables">
+        ```bash
+        # Replace eth0 with your internet-facing interface
+        sudo iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+        
+        # Save rules
+        sudo netfilter-persistent save
+        ```
+      </Tab>
+      <Tab title="firewalld">
+        ```bash
+        # Enable masquerading
+        sudo firewall-cmd --zone=public --add-masquerade --permanent
+        sudo firewall-cmd --reload
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Advertise as exit node">
+    ```bash
+    sudo tailscale up \
+      --login-server http://localhost:8000 \
+      --advertise-exit-node \
+      --authkey YOUR_PREAUTH_KEY
+    ```
+  </Step>
+
+  <Step title="Approve the exit node">
+    <Tabs>
+      <Tab title="Headplane GUI">
+        1. Open http://localhost:3001/admin/
+        2. Go to **Routes** page
+        3. Find the exit node route (0.0.0.0/0 or ::/0)
+        4. Click **Approve**
+      </Tab>
+      <Tab title="Command Line">
+        ```bash
+        # List routes to find the exit node route ID
+        docker exec headscale headscale routes list
+        
+        # Enable the exit node route
+        docker exec headscale headscale routes enable --route-id <route-id>
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+### Using an Exit Node
+
+On a client device:
+
+<CodeGroup>
+```bash List Exit Nodes
+tailscale exit-node list
+```
+
+```bash Use Exit Node
+tailscale set --exit-node=<node-name>
+```
+
+```bash Stop Using Exit Node
+tailscale set --exit-node=
+```
+
+```bash Check Status
+tailscale status
+```
+</CodeGroup>
+
+### Exit Node Use Cases
+
+<CardGroup cols={2}>
+  <Card title="Secure Public WiFi" icon="wifi">
+    Route traffic through your home network when using untrusted public WiFi.
+  </Card>
+  
+  <Card title="Access Region-Specific Content" icon="globe">
+    Route traffic through a node in a different geographic location.
+  </Card>
+  
+  <Card title="Bypass Network Restrictions" icon="shield">
+    Access services blocked on your current network.
+  </Card>
+  
+  <Card title="Privacy Protection" icon="user-shield">
+    Hide your IP address from websites you visit.
+  </Card>
+</CardGroup>
+
+### Combining Exit Node and Subnet Routes
+
+```bash
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --advertise-exit-node \
+  --advertise-routes=192.168.1.0/24 \
+  --authkey YOUR_KEY
+```
+
+This node serves as both:
+- An exit node for internet traffic
+- A subnet router for local network access
+
+## Auto-Approval for Exit Nodes
+
+```json config/policy.json
+{
+  "tagOwners": {
+    "tag:servers": ["group:admins"]
+  },
+  "autoApprovers": {
+    "exitNode": ["tag:servers", "tag:personal"]
+  }
+}
+```
+
+Exit nodes with these tags will be automatically approved.
+
+## Advanced Routing Scenarios
+
+### Multiple Subnet Routers
+
+Advertise different subnets from different nodes:
+
+```bash
+# Home router
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --advertise-routes=192.168.1.0/24 \
+  --authkey YOUR_KEY
+
+# Office router
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --advertise-routes=10.0.1.0/24 \
+  --authkey YOUR_KEY
+```
+
+### Route-Specific Access Control
+
+Control which devices can access specific routes:
+
+```json config/policy.json
+{
+  "acls": [
+    {
+      "action": "accept",
+      "src": ["tag:personal"],
+      "dst": ["192.168.1.0/24:*"],
+      "comment": "Personal devices can access home network"
+    },
+    {
+      "action": "accept",
+      "src": ["tag:work"],
+      "dst": ["10.0.1.0/24:*"],
+      "comment": "Work devices can access office network"
+    }
+  ]
+}
+```
+
+### Docker Container as Subnet Router
+
+```yaml docker-compose.yml
+services:
+  tailscale-router:
+    image: tailscale/tailscale:latest
+    hostname: docker-router
+    environment:
+      - TS_AUTHKEY=YOUR_KEY
+      - TS_LOGIN_SERVER=http://host.docker.internal:8000
+      - TS_ROUTES=192.168.1.0/24
+      - TS_STATE_DIR=/var/lib/tailscale
+    volumes:
+      - tailscale-router:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv6.conf.all.forwarding=1
+    restart: unless-stopped
+
+volumes:
+  tailscale-router:
+```
+
+## Monitoring Routes
+
+### List All Routes
+
+```bash
+docker exec headscale headscale routes list
+```
+
+### Using Headplane GUI
+
+1. Open http://localhost:3001/admin/
+2. Go to **Routes** page
+3. View:
+   - All advertised routes
+   - Which routes are enabled
+   - Which node advertises each route
+   - Route IDs for management
+
+### Check Route Status on Device
+
+```bash
+# View accepted routes
+tailscale status --peers
+
+# Check routing table
+ip route | grep tailscale
+
+# Test connectivity
+ping 192.168.1.1
+traceroute 192.168.1.100
+```
+
+## Troubleshooting
+
+### Subnet Route Not Working
+
+<Steps>
+  <Step title="Verify IP forwarding is enabled">
+    ```bash
+    cat /proc/sys/net/ipv4/ip_forward
+    # Should return: 1
+    ```
+  </Step>
+
+  <Step title="Check route is enabled">
+    ```bash
+    docker exec headscale headscale routes list
+    # Verify "Enabled" column shows "true"
+    ```
+  </Step>
+
+  <Step title="Verify firewall allows forwarding">
+    ```bash
+    sudo iptables -L FORWARD -v
+    # Should show ACCEPT rules for tailscale0
+    ```
+  </Step>
+
+  <Step title="Check client accepts routes">
+    ```bash
+    tailscale status
+    # Should show "accept-routes: true"
+    ```
+  </Step>
+</Steps>
+
+### Exit Node Not Working
+
+<Steps>
+  <Step title="Verify NAT is configured">
+    ```bash
+    sudo iptables -t nat -L POSTROUTING -v
+    # Should show MASQUERADE rule
+    ```
+  </Step>
+
+  <Step title="Test internet connectivity on exit node">
+    ```bash
+    ping 8.8.8.8
+    curl https://ifconfig.me
+    ```
+  </Step>
+
+  <Step title="Check exit node is advertised and approved">
+    ```bash
+    docker exec headscale headscale routes list
+    # Look for 0.0.0.0/0 route with Enabled: true
+    ```
+  </Step>
+
+  <Step title="Verify client is using exit node">
+    ```bash
+    tailscale status
+    # Should show "exit node: <node-name>"
+    
+    # Check your public IP
+    curl https://ifconfig.me
+    # Should match exit node's public IP
+    ```
+  </Step>
+</Steps>
+
+### Route Conflicts
+
+**Error**: Route overlaps with existing route
+
+**Solution**: Be specific with your subnet masks:
+
+```bash
+# Instead of advertising entire 192.168.0.0/16
+# Advertise specific subnets
+sudo tailscale up \
+  --login-server http://localhost:8000 \
+  --advertise-routes=192.168.1.0/24 \
+  --authkey YOUR_KEY
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use Specific Subnets" icon="network-wired">
+    Advertise only the specific networks you need:
+    ```bash
+    --advertise-routes=192.168.1.0/24
+    ```
+    Instead of broad ranges like 192.168.0.0/16
+  </Card>
+
+  <Card title="Tag Routers" icon="tag">
+    Apply tags to subnet routers and exit nodes:
+    ```bash
+    --tags tag:servers,tag:router
+    ```
+    Use with ACL auto-approval
+  </Card>
+
+  <Card title="Monitor Route Usage" icon="chart-line">
+    Regularly check which routes are active:
+    ```bash
+    docker exec headscale headscale routes list
+    ```
+  </Card>
+
+  <Card title="Document Your Network" icon="file-lines">
+    Keep a record of:
+    - Which nodes advertise which routes
+    - Subnet ranges and their purposes
+    - Exit node locations and capabilities
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+- [Configure MagicDNS for easy device access](/guides/dns-magicdns)
+- [Set up ACL policies](/guides/routes#auto-approval-of-routes)
+- [Use the web GUI for route management](/guides/web-gui)
+- [Learn about advanced networking](/guides/connecting-devices)

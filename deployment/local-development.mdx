@@ -1,0 +1,456 @@
+---
+title: Local Development Setup
+description: Set up Headscale for local development without SSL/TLS
+icon: laptop-code
+---
+
+## Overview
+
+The local development environment uses a simplified HTTP-only setup without SSL/TLS certificates. This configuration is perfect for testing and development on your local machine.
+
+<Info>
+The stack uses a **production-first** approach. The base `docker-compose.yml` is production-ready, and local development uses an override file to simplify the configuration.
+</Info>
+
+## Prerequisites
+
+- Docker and Docker Compose installed
+- At least 2GB of available RAM
+- 5GB of free disk space
+
+## Quick Start
+
+<Steps>
+  <Step title="Clone the Repository">
+    Clone the Headscale Docker stack to your local machine:
+
+    ```bash
+    git clone <your-repo>
+    cd headscale-tailscale-docker
+    ```
+  </Step>
+
+  <Step title="Create Development Override">
+    Copy the example override file to enable local development mode:
+
+    ```bash
+    cp docker-compose.override.example.yml docker-compose.override.yml
+    ```
+
+    <Info>
+    The `docker-compose.override.yml` file is gitignored and won't be committed to version control.
+    </Info>
+
+    This override file makes the following changes:
+    - Uses `nginx.dev.conf` instead of `nginx.conf` (no SSL)
+    - Exposes HTTP on port 8000 instead of 80/443
+    - Disables the certbot service (not needed for dev)
+  </Step>
+
+  <Step title="Configure Environment Variables">
+    Copy the environment template and configure for local development:
+
+    ```bash
+    cp .env.example .env
+    nano .env
+    ```
+
+    Set these values for development:
+
+    ```bash .env
+    # Use localhost for development
+    HEADSCALE_DOMAIN=localhost
+
+    # PostgreSQL credentials
+    POSTGRES_DB=headscale
+    POSTGRES_USER=headscale
+    POSTGRES_PASSWORD=your_secure_password
+
+    # Timezone
+    TZ=UTC
+
+    # Headplane configuration (generate these after starting the stack)
+    HEADPLANE_API_KEY=your_api_key_here
+    HEADPLANE_COOKIE_SECRET=your_cookie_secret_here
+    ```
+
+    <Warning>
+    Even in development, use a secure password for PostgreSQL. Don't use "changeme" or simple passwords.
+    </Warning>
+  </Step>
+
+  <Step title="Start the Stack">
+    Start all services using Docker Compose:
+
+    ```bash
+    docker compose up -d
+    ```
+
+    Check the status of all services:
+
+    ```bash
+    docker compose ps
+    ```
+
+    View logs to ensure everything is running:
+
+    ```bash
+    docker compose logs -f
+    ```
+  </Step>
+
+  <Step title="Verify Health">
+    Test the Headscale health endpoint:
+
+    ```bash
+    curl http://localhost:8000/health
+    ```
+
+    Expected response:
+    ```json
+    {"status":"pass"}
+    ```
+  </Step>
+</Steps>
+
+## Access Points
+
+Once the stack is running, you can access the following services:
+
+| Service | URL | Description |
+|---------|-----|-------------|
+| Headscale API | http://localhost:8000 | Main API endpoint |
+| Headplane UI | http://localhost:3001/admin/ | Web management interface |
+| Health Check | http://localhost:8000/health | Service health status |
+| Metrics | http://localhost:9090/metrics | Prometheus metrics (localhost only) |
+
+<Note>
+The Headplane UI requires a trailing slash: `http://localhost:3001/admin/`
+</Note>
+
+## Initial Configuration
+
+### Generate API Key
+
+Create an API key for Headplane and CLI access:
+
+```bash
+docker exec headscale headscale apikeys create --expiration 999d
+```
+
+Copy the generated key and add it to your `.env` file:
+
+```bash
+HEADPLANE_API_KEY=<your-generated-key>
+```
+
+### Generate Cookie Secret
+
+Create a random cookie secret for Headplane sessions:
+
+```bash
+openssl rand -base64 24
+```
+
+Add it to your `.env` file:
+
+```bash
+HEADPLANE_COOKIE_SECRET=<your-generated-secret>
+```
+
+### Restart Headplane
+
+Restart Headplane to apply the new configuration:
+
+```bash
+docker compose restart headplane
+```
+
+## Development Workflow
+
+### Managing Services
+
+<Tabs>
+  <Tab title="Start/Stop">
+    ```bash
+    # Start all services
+    docker compose up -d
+
+    # Stop all services
+    docker compose down
+
+    # Restart a specific service
+    docker compose restart nginx
+    docker compose restart headscale
+    ```
+  </Tab>
+
+  <Tab title="View Logs">
+    ```bash
+    # Follow all logs
+    docker compose logs -f
+
+    # View logs for specific service
+    docker compose logs -f headscale
+    docker compose logs -f nginx
+
+    # View last 50 lines
+    docker compose logs --tail 50 headscale
+    ```
+  </Tab>
+
+  <Tab title="Helper Scripts">
+    ```bash
+    # nginx management
+    ./scripts/nginx.sh logs 50
+    ./scripts/nginx.sh test
+    ./scripts/nginx.sh reload
+
+    # Headscale management
+    ./scripts/headscale.sh status
+    ./scripts/headscale.sh health
+    ./scripts/headscale.sh logs 100
+    ```
+  </Tab>
+</Tabs>
+
+### Create Your First User
+
+Create a user for managing devices:
+
+```bash
+# Using docker exec
+docker exec headscale headscale users create myuser
+
+# Or using the helper script
+./scripts/headscale.sh users create myuser
+```
+
+List all users:
+
+```bash
+./scripts/headscale.sh users list
+```
+
+### Generate Pre-Auth Keys
+
+Create a reusable pre-auth key for connecting devices:
+
+```bash
+# Using docker exec
+docker exec headscale headscale preauthkeys create --user myuser --reusable --expiration 24h
+
+# Or using the helper script
+./scripts/headscale.sh keys create myuser --reusable --expiration 24h
+```
+
+<Info>
+Save the generated key - you'll need it to connect devices to your Headscale server.
+</Info>
+
+## Connecting a Device
+
+Connect a device to your local Headscale server:
+
+<Tabs>
+  <Tab title="Linux/macOS">
+    ```bash
+    sudo tailscale up --login-server http://localhost:8000 --authkey YOUR_KEY --accept-routes
+    ```
+  </Tab>
+
+  <Tab title="Windows">
+    Open PowerShell as Administrator:
+
+    ```powershell
+    tailscale up --login-server http://localhost:8000 --authkey YOUR_KEY --accept-routes
+    ```
+  </Tab>
+
+  <Tab title="Docker Container">
+    Add to your `docker-compose.yml`:
+
+    ```yaml
+    services:
+      myapp:
+        image: myapp:latest
+        network_mode: "service:tailscale"
+        depends_on:
+          - tailscale
+
+      tailscale:
+        image: tailscale/tailscale:latest
+        hostname: myapp-container
+        environment:
+          - TS_AUTHKEY=YOUR_PREAUTH_KEY
+          - TS_STATE_DIR=/var/lib/tailscale
+          - TS_LOGIN_SERVER=http://localhost:8000
+        volumes:
+          - tailscale-data:/var/lib/tailscale
+          - /dev/net/tun:/dev/net/tun
+        cap_add:
+          - NET_ADMIN
+          - SYS_MODULE
+        restart: unless-stopped
+
+    volumes:
+      tailscale-data:
+    ```
+  </Tab>
+</Tabs>
+
+## Configuration Files
+
+### Docker Compose Override
+
+The `docker-compose.override.yml` file contains development-specific settings:
+
+```yaml docker-compose.override.yml
+version: '3.8'
+
+services:
+  headscale:
+    # Expose metrics port for debugging
+    ports:
+      - 127.0.0.1:8080:8080
+
+    environment:
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+
+  nginx:
+    # Development HTTP port (no SSL)
+    ports:
+      - 8000:8080
+    volumes:
+      # Use development config (simple HTTP, no SSL)
+      - ./nginx.dev.conf:/etc/nginx/nginx.conf:ro
+      - ./logs/nginx:/var/log/nginx
+
+  # Disable certbot for local development
+  certbot:
+    entrypoint: /bin/sh -c "echo 'Certbot disabled in development mode'; sleep infinity"
+    restart: "no"
+```
+
+### nginx Development Config
+
+Key differences in `nginx.dev.conf`:
+
+- Listens on port 8080 (HTTP only)
+- No SSL/TLS configuration
+- Simplified security headers
+- No rate limiting for easier testing
+- Direct proxy to Headscale on port 8080
+
+## Troubleshooting
+
+### Port Already in Use
+
+If port 8000 is already in use:
+
+```bash
+# Check what's using the port
+sudo lsof -i :8000
+
+# Stop the conflicting service or change the port in docker-compose.override.yml
+```
+
+### nginx Won't Start
+
+Test the nginx configuration:
+
+```bash
+./scripts/nginx.sh test
+```
+
+Check nginx logs:
+
+```bash
+./scripts/nginx.sh error-logs 50
+```
+
+### Headscale Connection Issues
+
+Check if Headscale is running:
+
+```bash
+docker compose ps headscale
+```
+
+View Headscale logs:
+
+```bash
+docker compose logs -f headscale
+```
+
+Verify database connection:
+
+```bash
+docker exec -it headscale-db psql -U headscale -c "SELECT 1;"
+```
+
+### Database Password Mismatch
+
+<Warning>
+The PostgreSQL password must match in both `.env` and `config/config.yaml`.
+</Warning>
+
+If you see database connection errors, verify the passwords match:
+
+```bash
+# Check .env
+grep POSTGRES_PASSWORD .env
+
+# Check config.yaml
+grep password config/config.yaml
+```
+
+### Headplane Won't Load
+
+Common issues:
+
+1. **Missing API Key**: Generate an API key and add it to `.env`
+2. **Wrong URL**: Access `http://localhost:3001/admin/` with trailing slash
+3. **Cookie Secret Length**: Must be exactly 32 characters
+
+Check Headplane logs:
+
+```bash
+docker logs headplane --tail 50
+```
+
+## Cleanup
+
+### Stop and Remove All Services
+
+```bash
+# Stop services but keep data
+docker compose down
+
+# Stop services and remove volumes (deletes all data)
+docker compose down -v
+```
+
+### Reset to Clean State
+
+```bash
+# Stop everything
+docker compose down -v
+
+# Remove generated files
+rm -rf data/* logs/*
+
+# Start fresh
+docker compose up -d
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Production Deployment" icon="server" href="/deployment/production">
+    Deploy to production with SSL/TLS
+  </Card>
+  <Card title="Docker Compose Reference" icon="docker" href="/deployment/docker-compose">
+    Learn about all Docker Compose services
+  </Card>
+</CardGroup>
