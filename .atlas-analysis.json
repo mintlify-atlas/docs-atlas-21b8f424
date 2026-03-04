@@ -1,0 +1,107 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Headscale + Tailscale Docker Stack",
+  "projectDescription": "A production-ready Docker Compose setup for running a self-hosted Headscale server with Tailscale control plane, web GUI, and reverse proxy.",
+  "theme": "aspen",
+  "primaryColor": "#7c7c7c",
+  "lightColor": "#0c0c0c",
+  "darkColor": "#d2d2d2",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "quickstart-gui"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/local-development",
+              "deployment/production",
+              "deployment/docker-compose"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/headscale",
+              "configuration/nginx",
+              "configuration/database",
+              "configuration/acl-policies",
+              "configuration/environment-variables"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/connecting-devices",
+              "guides/user-management",
+              "guides/node-management",
+              "guides/routes",
+              "guides/dns-magicdns",
+              "guides/web-gui"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/backup-restore",
+              "operations/monitoring",
+              "operations/security",
+              "operations/troubleshooting",
+              "operations/updates"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Scripts",
+            "pages": [
+              "reference/headscale-script",
+              "reference/nginx-script",
+              "reference/backup-script"
+            ]
+          },
+          {
+            "group": "Architecture",
+            "pages": [
+              "reference/architecture",
+              "reference/networking",
+              "reference/file-structure"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Production-ready Docker Compose setup with Headscale v0.27.0",
+    "Headplane web GUI for management without CLI",
+    "nginx reverse proxy with SSL/TLS support",
+    "PostgreSQL database backend with health checks",
+    "Tag-based ACL policies for network security",
+    "Helper scripts for easy management",
+    "Automated SSL certificate management with certbot",
+    "MagicDNS support for easy device naming"
+  ],
+  "publicApiSurface": [
+    "docker-compose.yml - Main service orchestration",
+    "config/config.yaml - Headscale server configuration",
+    "scripts/headscale.sh - Management wrapper script",
+    "scripts/nginx.sh - nginx management script",
+    "scripts/backup.sh - Backup automation script",
+    "nginx.conf - Production nginx configuration",
+    "nginx.dev.conf - Development nginx configuration",
+    "Headscale API endpoints: /health, /metrics, control plane",
+    "Headplane Web GUI: http://localhost:3001/admin/"
+  ]
+}
